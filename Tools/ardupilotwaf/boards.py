@@ -1506,15 +1506,11 @@ class GemstoneO1R5F(Board):
         # Disable scripting at the BUILD level (not just the code define) so the
         # Lua sources are not compiled during bring-up. Must be set before the
         # base configure_env, which decides scripting from these options.
+        # Scripting is disabled at the code level (AP_SCRIPTING_ENABLED=0). Its
+        # sources still compile (harmlessly) — the board header guards its C++
+        # Semaphore include with __cplusplus so the Lua C sources build cleanly.
         cfg.options.disable_scripting = True
         super(GemstoneO1R5F, self).configure_env(cfg, env)
-        # The base configure_env adds the Lua sources to AP_LIBRARIES
-        # unconditionally; drop them so the Lua .c files are not compiled during
-        # bring-up (they otherwise trip the AP_Common/missing type_traits shim in
-        # C mode). Scripting is off anyway (AP_SCRIPTING_ENABLED=0).
-        for _lib in ('AP_Scripting', 'AP_Scripting/lua/src'):
-            if _lib in env.AP_LIBRARIES:
-                env.AP_LIBRARIES.remove(_lib)
         env.BOARD_CLASS = "CHIBIOS_K3"
         env.DEFINES.update(
             CONFIG_HAL_BOARD = 'HAL_BOARD_CHIBIOS_K3',
