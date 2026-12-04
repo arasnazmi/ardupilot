@@ -44,22 +44,38 @@ void ipc_storage_init(void)
     initialised = true;
 
     /*
-      Deliberately does NOT clear the image, and does not touch host_ready,
-      load_seq or saved_seq -- those belong to the daemon. Zeroing here would
-      destroy a perfectly good image on a firmware reload while Linux keeps
-      running, which is precisely the case this transport exists to survive.
+      Does not clear the image, or load_seq and saved_seq, which belong to
+      the daemon. When remoteproc loads the firmware the whole .ipc window is
+      zero already: it is a PT_LOAD segment with no file bytes, and the
+      loader zero-fills those. A firmware reload survives because the daemon
+      publishes its file again, not because the window keeps the image.
 
-      magic is published last: the daemon uses it as the signal that the rest
-      of the block is meaningful, so every field it describes must already be
-      in place.
+      host_ready IS cleared, for starts that skip that zero-fill (a debugger
+      load, an R5F reset without a reload): a value found here was not set
+      for this boot, and trusting it is how the R5F used to read a stale
+      image without waiting for the daemon. The daemon publishes when it
+      sees it at 0 (see ipc_storage_hdr_t).
+
+      magic is invalidated first and published last: the daemon uses it as
+      the signal that the rest of the block is meaningful, so it must not see
+      host_ready cleared under a magic left from before this boot, and every
+      field magic describes must be in place before it reappears.
     */
-    hdr->version = IPC_STORAGE_VERSION;
-    hdr->size    = IPC_STORAGE_SIZE;
-    hdr->magic   = IPC_STORAGE_MAGIC;
+    const uint32_t stale_ready = hdr->host_ready;
 
-    trace_printf("AP-K3: storage ipc published at %x, %u bytes, host_ready=%u\n",
+    hdr->magic      = 0U;
+    __asm__ volatile ("dmb" ::: "memory");
+    hdr->host_ready = 0U;
+    hdr->version    = IPC_STORAGE_VERSION;
+    hdr->size       = IPC_STORAGE_SIZE;
+    __asm__ volatile ("dmb" ::: "memory");
+    hdr->magic      = IPC_STORAGE_MAGIC;
+
+    trace_printf("AP-K3: storage ipc published at %x, %u bytes, v%u, "
+                 "host_ready was %x, cleared\n",
                  (uint32_t)(IPC_RING_BASE + IPC_STORAGE_CTRL_OFFSET),
-                 (uint32_t)IPC_STORAGE_SIZE, hdr->host_ready);
+                 (uint32_t)IPC_STORAGE_SIZE, (uint32_t)IPC_STORAGE_VERSION,
+                 stale_ready);
 }
 
 bool ipc_storage_ready(void)

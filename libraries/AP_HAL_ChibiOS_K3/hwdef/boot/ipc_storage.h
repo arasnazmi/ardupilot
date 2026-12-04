@@ -63,7 +63,8 @@
 #define IPC_STORAGE_DATA_OFFSET 0x6000U
 
 #define IPC_STORAGE_MAGIC       0x47535452U /* 'GSTR' */
-#define IPC_STORAGE_VERSION     1U
+/* 2: the R5F clears host_ready at init and the daemon re-publishes. */
+#define IPC_STORAGE_VERSION     2U
 
 /*
   16 KiB, which is what StorageManager.h keys its full layout off
@@ -100,13 +101,23 @@ typedef struct {
     volatile uint32_t size;        /* R5F:  IPC_STORAGE_SIZE                  */
 
     /*
-      Load handshake. The daemon fills the image from its file, then publishes
-      load_seq. The R5F treats the image as authoritative only once
-      host_ready is set AND load_seq has changed since boot; until then it
+      Load handshake. The R5F clears host_ready at init, before it publishes
+      magic, so nothing left in this window from before the boot counts as an
+      answer. remoteproc zero-fills the window on every load; the clear covers
+      starts without that, such as a debugger load or an R5F reset that keeps
+      the old contents. The daemon, seeing magic valid and host_ready 0,
+      fills the image from its file, bumps load_seq and sets host_ready. That
+      also covers a
+      firmware reload while the daemon keeps running: the new run clears the
+      flag and the daemon publishes again. Until host_ready is set the R5F
       serves zeros, exactly as Empty::Storage did, so a missing daemon
       degrades to today's behaviour instead of to garbage parameters.
+
+      host_ready is the one field with two writers, and they never overlap:
+      the R5F writes 0 once, before magic says the block is valid, and only
+      the daemon writes it after that.
     */
-    volatile uint32_t host_ready;  /* HOST: 1 once the image is populated     */
+    volatile uint32_t host_ready;  /* HOST: 1 once loaded; R5F: 0 at init     */
     volatile uint32_t load_seq;    /* HOST: bumped after each full load       */
 
     /*
