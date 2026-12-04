@@ -1,0 +1,14 @@
+[Unit]
+Description=Enable the EHRPWM0/EHRPWM1 clocks for the ArduPilot firmware on the MCU R5F
+Documentation=https://docs.t3gemstone.org
+DefaultDependencies=no
+After=sysinit.target
+Before=basic.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/r5f-pwm-clocks.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

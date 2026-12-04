@@ -1,0 +1,18 @@
+[Unit]
+Description=Release MCU_MCSPI0 (4b00000.spi) to the ArduPilot firmware on the MCU R5F
+Documentation=https://docs.t3gemstone.org
+DefaultDependencies=no
+After=sysinit.target
+Before=basic.target
+Conflicts=arducopter.service arduplane.service ardurover.service ardusub.service
+
+[Service]
+Type=oneshot
+# The R5F firmware waits up to 60 s at boot for this unbind before it probes
+# the IMU (wait_for_imu_bus()). Linux binds omap2_mcspi from the device tree
+# on every boot, hence a service rather than a one-off command.
+ExecStart=/bin/sh -c 'if [ -e /sys/bus/platform/drivers/omap2_mcspi/4b00000.spi ]; then echo 4b00000.spi > /sys/bus/platform/drivers/omap2_mcspi/unbind; fi'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

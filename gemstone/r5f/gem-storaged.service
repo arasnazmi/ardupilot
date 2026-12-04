@@ -1,0 +1,18 @@
+[Unit]
+Description=Parameter storage for the ArduPilot firmware on the MCU R5F
+Documentation=https://docs.t3gemstone.org
+DefaultDependencies=no
+After=sysinit.target local-fs.target
+Before=basic.target
+
+[Service]
+Type=simple
+# Waits for the firmware to publish the storage block, and publishes the
+# image again each time the firmware restarts. Restart is only for crashes.
+ExecStart=/usr/bin/python3 -I /home/gemstone/gem_storaged.py
+Restart=always
+RestartSec=2
+User=root
+
+[Install]
+WantedBy=sysinit.target
