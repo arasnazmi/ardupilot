@@ -14,20 +14,21 @@ extern const AP_HAL::HAL& hal;
 /*
   Device table. The name is what a driver passes to hal.spi->get_device().
 
-  Speeds are both 250 kHz today because of DR-013: 1 MHz corrupts multi-byte
-  transactions on this board's wiring (single-byte reads pass, which is what
-  made it look clean for two sessions), and the electrical root cause was
-  never measured on a scope. That is survivable for bring-up and NOT survivable
-  for flight -- a 14-byte burst costs ~450us at 250 kHz, so a 1 kHz gyro
-  callback would spend ~45% of the core inside a polled transfer. Raising
-  speed_high_hz is the single highest-value change available to this port once
-  DR-013 is reopened; keep speed_low_hz conservative regardless, it is only
-  used for register configuration at start-up.
+  DR-013 held both devices at 250 kHz: with the legacy ChibiOS port, 1 MHz
+  corrupted multi-byte transactions. With XHAL MCSPIv1 the bank-2 burst test
+  (2026-12-04, ICM-20948 on CS3, bursts of 1..22 bytes, 250 kHz to 7 MHz,
+  interrupt and polled) found no bad byte in 28800 bursts, so the IMU's high
+  speed is raised to 4 MHz, below the part's 7 MHz limit. A 14-byte burst is
+  ~40us there against ~500us at 250 kHz. Not yet covered by that test: bursts
+  longer than 22 bytes (a FIFO read is up to 8 x 14 bytes), a controller
+  stop/start between transfers, and the barometer on the same bus, which stays
+  at 1 MHz since its reads are short. speed_low_hz is only used for register
+  configuration at start-up.
 */
 static const SPIDeviceDesc device_table[] = {
     // name        cs  mode  low       high
-    { "icm20948",   3,   3,  250000,   250000 },   // onboard IMU
-    { "lps22df",    1,   3,  250000,   250000 },   // onboard barometer (Q-05:
+    { "icm20948",   3,   3,  1000000,  4000000 },  // onboard IMU
+    { "lps22df",    1,   3,  1000000,  1000000 },  // onboard barometer (Q-05:
     // ST LPS22DF, not the BMP390
     // the device tree names)
 };
