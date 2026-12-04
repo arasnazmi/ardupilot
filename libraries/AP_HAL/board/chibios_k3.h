@@ -55,6 +55,21 @@
 #define HAL_PROGRAM_SIZE_LIMIT_KB 2048
 #endif
 
+/*
+  No filesystem backend, so no scripting. build_options.py passes
+  AP_SCRIPTING_ENABLED=0 through CXXFLAGS only and drops it from the board
+  DEFINES, which leaves the Lua C sources with the default and the
+  "Scripting requires a filesystem" error. Set it here, where C sees it too.
+*/
+#ifndef AP_SCRIPTING_ENABLED
+#define AP_SCRIPTING_ENABLED 0
+#endif
+
+// Motors are on EHRPWM; there is no FETtec OneWire ESC on this board.
+#ifndef AP_FETTEC_ONEWIRE_ENABLED
+#define AP_FETTEC_ONEWIRE_ENABLED 0
+#endif
+
 #define HAL_HAVE_BOARD_VOLTAGE 0
 #define HAL_HAVE_SERVO_VOLTAGE 0
 #define HAL_HAVE_SAFETY_SWITCH 0
