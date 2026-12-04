@@ -2,10 +2,10 @@
 """
 Minimal waf tool for the GemstoneO1R5F board (TI AM67/J722S Cortex-R5F).
 
-Unlike chibios.py this does NOT use the STM32 hwdef generator. It builds the
-external AM67 ChibiOS port into libch.a (reusing the exact fragments/flags/linker
-script of the working RT-GEMSTONE-O1-R5F demo, via hwdef/chibios_board.mk) and
-links the ArduPilot objects against it to produce a Cortex-R5F ELF.
+Unlike chibios.py this does NOT use the STM32 hwdef generator. It builds
+ChibiOS RT + XHAL from modules/ChibiOS-R5F into libch.a (the fragments of the
+upstream RT-XHAL-T3-GEM-O1 demo, via hwdef/chibios_board.mk) and links the
+ArduPilot objects against it to produce a Cortex-R5F ELF.
 
 Link ordering: AP objects reference ChibiOS symbols and ChibiOS crt0 references
 main() (provided by AP), so libch.a is linked AFTER the objects via STLIB
@@ -25,14 +25,14 @@ def configure(cfg):
 
     env = cfg.env
 
-    # Locate the external AM67 ChibiOS port.
+    # ChibiOS with the XHAL AM67 port: the modules/ChibiOS-R5F submodule, or
+    # another checkout of it named by GEMSTONE_CHIBIOS_ROOT.
     ch_root = os.environ.get('GEMSTONE_CHIBIOS_ROOT', '')
     if not ch_root:
-        ch_root = os.path.normpath(
-            os.path.join(cfg.srcnode.abspath(), '..', 'chibiOS-port', 'ChibiOS'))
-    if not os.path.isdir(ch_root):
-        cfg.fatal('AM67 ChibiOS port not found at %r; set GEMSTONE_CHIBIOS_ROOT'
-                  % ch_root)
+        ch_root = os.path.join(cfg.srcnode.abspath(), 'modules', 'ChibiOS-R5F')
+    if not os.path.isdir(os.path.join(ch_root, 'os', 'xhal', 'ports', 'TI', 'AM67')):
+        cfg.fatal('no XHAL AM67 port in %r: run git submodule update --init '
+                  'modules/ChibiOS-R5F, or set GEMSTONE_CHIBIOS_ROOT' % ch_root)
 
     hwdef = cfg.srcnode.find_dir('libraries/AP_HAL_ChibiOS_K3/hwdef').abspath()
 
@@ -43,7 +43,7 @@ def configure(cfg):
     env.CH_K3_LDRULES = os.path.join(
         ch_root, 'os', 'common', 'startup', 'ARMCRx', 'compilers', 'GCC', 'ld')
 
-    cfg.msg('AM67 ChibiOS port', ch_root)
+    cfg.msg('ChibiOS (XHAL AM67)', ch_root)
 
     # Generate the ChibiOS include-dir list now (via `make pass`) and add it to
     # INCLUDES at LOW priority (appended last, so AP headers win any name clash).
@@ -61,6 +61,17 @@ def configure(cfg):
     env.CH_K3_INCLUDES = inc_dirs
     env.INCLUDES = list(env.INCLUDES) + inc_dirs
     cfg.msg('ChibiOS include dirs', str(len(inc_dirs)))
+
+    # The defines libch.a is compiled with. The AP objects that include ch.h
+    # or hal.h must agree with it on struct layouts (CORTEX_USE_FPU) and on
+    # the XHAL object model (OOP_USE_CHIBIOS).
+    defines = []
+    for d in builddir.make_node('defines').read().split():
+        if not d.startswith('-D'):
+            cfg.fatal('unexpected ChibiOS define %r' % d)
+        defines.append(d[2:])
+    env.append_value('DEFINES', defines)
+    cfg.msg('ChibiOS defines', ' '.join(defines))
 
     env.AP_PROGRAM_FEATURES += ['ch_k3_program']
 
