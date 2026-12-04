@@ -209,9 +209,14 @@ SECTIONS
  * conclusion drawn from a stack read should be corroborated against the source,
  * not trusted on its own.
  */
+/* rules_stacks.ld defines this for rules_stacks_c1.ld too: the stack areas
+   start and end on a cache line, so they share no line with adjacent data.
+   It matters most for the sys stack, which is in cached DDR. */
+__stacks_align__ = DEFINED(__stacks_align__) ? __stacks_align__ : 64;
+
 SECTIONS
 {
-    .stacks (NOLOAD) :
+    .stacks (NOLOAD) : ALIGN(__stacks_align__)
     {
         . = ALIGN(8);
         __und_stack_base__ = .;
@@ -236,17 +241,16 @@ SECTIONS
 
         __svc_stack_base__ = .;
         . += __svc_stack_size__;
-        . = ALIGN(8);
+        . = ALIGN(__stacks_align__);
         __svc_stack_end__ = .;
     } > tcm
 
-    .sysstack (NOLOAD) :
+    .sysstack (NOLOAD) : ALIGN(__stacks_align__)
     {
-        . = ALIGN(8);
         __sys_stack_base__ = .;
         __main_thread_stack_base__ = .;
         . += __sys_stack_size__;
-        . = ALIGN(8);
+        . = ALIGN(__stacks_align__);
         __sys_stack_end__ = .;
         __main_thread_stack_end__ = .;
     } > ddr
