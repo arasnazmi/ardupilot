@@ -3,7 +3,8 @@
 #if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS_K3
 
 #include "bench_imu.h"
-#include <hal.h>                // SPID1 = MCU_MCSPI0
+#include <ch.h>
+#include "k3_xhal.h"            // MCU_MCSPI0 (SPID1) through the C shim
 #include <string.h>
 #include "hwdef/boot/trace.h"
 
@@ -16,8 +17,9 @@
   (examples/imu/icm20948.c), keeping its register order and its default
   ranges so a trace line here can be compared directly against that
   program's output on the same board. Only the bus layer differs: spidev
-  ioctls become polled ChibiOS transfers (see the note on spiPolledExchange
-  below), and usleep() becomes chThdSleepMilliseconds().
+  ioctls become polled ChibiOS transfers (see the note on
+  spi_lld_polled_exchange() below), and usleep() becomes
+  chThdSleepMilliseconds().
 
   Deliberately NOT an AP_HAL SPIDevice and NOT an AP_InertialSensor
   backend. hal.spi is still Empty::SPIDeviceManager, so AP_InertialSensor
@@ -36,10 +38,9 @@
   Without that, both masters drive the bus and reads return garbage rather
   than an error. Re-bind (same path, `bind`) to hand it back.
 
-  The ICM-20948's enable line (MCU_GPIO0_12, active low) is asserted from
-  here via am67_spi0_imu_enable(), defined in the ChibiOS SPI driver
-  (os/hal/ports/TI/AM67/hal_spi_lld.c) but deliberately not called from
-  spiStart(): it touches MCU_GPIO0, a peripheral neither layer owns.
+  The ICM-20948's enable line (MCU_GPIO0_12, active low) is asserted by
+  k3_spi0_start() (k3_xhal.c) through the board's board_imu_enable(), not by
+  the SPI driver: it touches MCU_GPIO0, a peripheral the driver does not own.
 */
 
 /*
@@ -188,15 +189,11 @@ constexpr uint8_t IMU_BAD_SAMPLES_TO_RESYNC = 3;
 // about three minutes of visibility. Raise REPORT_INTERVAL_MS if a longer
 // run matters more than resolution.
 
-SPIConfig spicfg = {
-    .end_cb     = nullptr,
-    .speed      = SPI_SPEED_HZ,
-    .mode       = 3,                 // CPOL=1 CPHA=1, per the Linux hwdef.
-    // NuttX maps CPOL/CPHA to the McSPI
-    // POL/PHA bits the same way, so this
-    // encoding is not in question.
-    .cs_channel = SPI_CS_CHANNEL,
-};
+constexpr uint8_t SPI_MODE = 3;     // CPOL=1 CPHA=1, per the Linux hwdef.
+// NuttX maps CPOL/CPHA to the McSPI
+// POL/PHA bits the same way, so this
+// encoding is not in question.
+uint32_t spi_speed_hz = SPI_SPEED_HZ;
 
 constexpr uint32_t RETRY_INTERVAL_MS = 2000;
 
@@ -212,9 +209,10 @@ constexpr uint16_t SETTLE_US      = 200;
   Fourteen of those per sample took the main loop from 149 Hz to 49.7 Hz and
   dtmax from 9-11 ms to 23 ms, with the loop paced entirely by the IMU read.
 
-  No delay is needed: spiUnselect()/spiSelect() plus the address byte already
-  hold the chip select high far longer than the part's minimum. If a gap ever
-  is needed here, it has to be a busy-wait, not a scheduler delay.
+  No delay is needed: k3_spi0_unselect()/k3_spi0_select() plus the address
+  byte already hold the chip select high far longer than the part's minimum.
+  If a gap ever is needed here, it has to be a busy-wait, not a scheduler
+  delay.
 */
 constexpr uint16_t BANK_SETTLE_US = 1000;
 constexpr uint8_t  WRITE_RETRIES  = 3;
@@ -226,18 +224,19 @@ uint8_t attempts;
 int8_t current_bank = -1;
 
 /*
-  Every transfer here is polled (spiPolledExchange), never the driver's
-  interrupt-driven spiExchange/spiSend.
+  Every transfer here is polled (spi_lld_polled_exchange()), never the
+  driver's interrupt-driven exchange.
 
-  spiExchange() sleeps the calling thread until the transfer-complete
-  interrupt arrives and has no timeout: if the interrupt never comes -- a
+  The legacy driver's spiExchange() slept the calling thread until the
+  transfer-complete interrupt arrived and had no timeout: if the interrupt
+  never came -- a
   gated module clock, a channel that never asserts RX_FULL -- the main
   thread is gone for good and the board looks frozen with no diagnostic at
   all. That is exactly what the first attempt at this did: the trace ended
   at "6 RCOutput channels safe-initialized" with nothing after it.
 
   spi_lld_polled_exchange() busy-waits on CHSTAT with a bounded loop and
-  reports SPID1.xfer_timeout, so a dead bus costs milliseconds and says so.
+  reports a timeout, so a dead bus costs milliseconds and says so.
   At 50 Hz over 15 bytes the extra CPU is irrelevant. The interrupt path
   stays in the driver for the real AP_HAL SPIDevice to use later, once the
   bus itself is proven.
@@ -246,8 +245,8 @@ bool xfer_failed;
 
 uint8_t spi_xfer_byte(uint8_t out)
 {
-    const uint8_t in = (uint8_t)spiPolledExchange(&SPID1, out);
-    if (SPID1.xfer_timeout) {
+    uint8_t in;
+    if (!k3_spi0_exchange(out, &in)) {
         xfer_failed = true;
     }
     return in;
@@ -255,20 +254,20 @@ uint8_t spi_xfer_byte(uint8_t out)
 
 void spi_read(uint8_t reg, uint8_t *buf, uint8_t len)
 {
-    spiSelect(&SPID1);
+    k3_spi0_select();
     spi_xfer_byte((uint8_t)(reg | BIT_READ));
     for (uint8_t i = 0; i < len; i++) {
         buf[i] = spi_xfer_byte(0);
     }
-    spiUnselect(&SPID1);
+    k3_spi0_unselect();
 }
 
 void spi_write(uint8_t reg, uint8_t value)
 {
-    spiSelect(&SPID1);
+    k3_spi0_select();
     spi_xfer_byte(reg);
     spi_xfer_byte(value);
-    spiUnselect(&SPID1);
+    k3_spi0_unselect();
     // Settling time between transactions. The part needs the chip select
     // high for a minimum period, and this costs nothing at bring-up rates.
     hal.scheduler->delay_microseconds(SETTLE_US);
@@ -399,10 +398,8 @@ bool imu_try_bringup()
         trace_printf("AP-K3: imu: attempt %u at %u Hz\n", attempts, SPI_SPEED_HZ);
     }
 
-    am67_spi0_imu_enable();
-    spiStart(&SPID1, &spicfg);
-    spi_started = true;
-    if (!SPID1.ready) {
+    spi_started = k3_spi0_start(SPI_CS_CHANNEL, SPI_MODE, spi_speed_hz);
+    if (!spi_started) {
         // Same failure mode as the PWM peripherals: the module never left
         // reset, which on this SoC means its clock is gated because Linux
         // still owns it.
@@ -828,35 +825,30 @@ void diag_clear_offsets()
   hal_spi_lld.c, and adding an accessor to the ChibiOS port for a diagnostic
   that is meant to be deleted is the wrong trade.
 */
-uint32_t spi_peek(uint32_t offset)
-{
-    return *(volatile uint32_t *)(SPID1.base + offset);
-}
-
 void diag_dump_ctrl(const char *tag)
 {
-    const uint32_t ch = MCSPI_CH_OFFSET(SPI_CS_CHANNEL);
+    const unsigned ch = SPI_CS_CHANNEL;
 
     trace_printf("AP-K3: imu-diag  regs[%s] modulctrl=%x sysconfig=%x irqstatus=%x\n",
                  tag,
-                 (uint32_t)spi_peek(MCSPI_MODULCTRL_OFFSET),
-                 (uint32_t)spi_peek(MCSPI_SYSCONFIG_OFFSET),
-                 (uint32_t)spi_peek(MCSPI_IRQSTATUS_OFFSET));
+                 k3_spi0_reg(K3_SPI_MODULCTRL, 0),
+                 k3_spi0_reg(K3_SPI_SYSCONFIG, 0),
+                 k3_spi0_reg(K3_SPI_IRQSTATUS, 0));
     trace_printf("AP-K3: imu-diag  regs[%s] chconf=%x chctrl=%x chstat=%x hlsys=%x\n",
                  tag,
-                 (uint32_t)spi_peek(MCSPI_CHCONF0_OFFSET + ch),
-                 (uint32_t)spi_peek(MCSPI_CHCTRL0_OFFSET + ch),
-                 (uint32_t)spi_peek(MCSPI_CHSTAT0_OFFSET + ch),
-                 (uint32_t)spi_peek(MCSPI_HL_SYSCONFIG_OFFSET));
+                 k3_spi0_reg(K3_SPI_CHCONF, ch),
+                 k3_spi0_reg(K3_SPI_CHCTRL, ch),
+                 k3_spi0_reg(K3_SPI_CHSTAT, ch),
+                 k3_spi0_reg(K3_SPI_HL_SYSCONFIG, 0));
 
     // Channels share one bus. A CS left asserted by another channel puts a
     // second slave on MISO, so every channel's CHCONF matters, not just ours.
     trace_printf("AP-K3: imu-diag  regs[%s] chconf0..3=%x,%x,%x,%x\n",
                  tag,
-                 (uint32_t)spi_peek(MCSPI_CHCONF0_OFFSET + MCSPI_CH_OFFSET(0)),
-                 (uint32_t)spi_peek(MCSPI_CHCONF0_OFFSET + MCSPI_CH_OFFSET(1)),
-                 (uint32_t)spi_peek(MCSPI_CHCONF0_OFFSET + MCSPI_CH_OFFSET(2)),
-                 (uint32_t)spi_peek(MCSPI_CHCONF0_OFFSET + MCSPI_CH_OFFSET(3)));
+                 k3_spi0_reg(K3_SPI_CHCONF, 0),
+                 k3_spi0_reg(K3_SPI_CHCONF, 1),
+                 k3_spi0_reg(K3_SPI_CHCONF, 2),
+                 k3_spi0_reg(K3_SPI_CHCONF, 3));
 }
 
 /*
@@ -899,12 +891,11 @@ void diag_stuck_mask()
 void diag_at_speed(uint32_t speed_hz)
 {
     if (spi_started) {
-        spiStop(&SPID1);
+        k3_spi0_stop();
         spi_started = false;
     }
-    spicfg.speed = speed_hz;
-    spiStart(&SPID1, &spicfg);
-    spi_started = true;
+    spi_speed_hz = speed_hz;
+    spi_started = k3_spi0_start(SPI_CS_CHANNEL, SPI_MODE, spi_speed_hz);
 
     // The cached bank number describes the part, not the bus, but a speed
     // change re-runs mcspi_init() and any in-flight state is gone with it.
@@ -1055,14 +1046,18 @@ void ChibiOS_K3::wait_for_imu_bus(uint32_t timeout_ms)
     uint32_t polls = 0;
     uint8_t who = 0;
 
-    am67_spi0_imu_enable();
-
     while ((AP_HAL::millis() - start) < timeout_ms) {
         polls++;
-        spiStart(&SPID1, &spicfg);
-        spi_started = true;
+        /* A full stop and start every poll, as the legacy spiStart() did:
+           Linux may reprogram or reset the controller until the unbind has
+           run, so a reconfiguration of the controller we started earlier is
+           not enough. */
+        if (spi_started) {
+            k3_spi0_stop();
+        }
+        spi_started = k3_spi0_start(SPI_CS_CHANNEL, SPI_MODE, spi_speed_hz);
 
-        if (SPID1.ready) {
+        if (spi_started) {
             xfer_failed = false;
             /* WHO_AM_I is bank-independent, so this needs no bank select and
                therefore writes nothing. */
@@ -1125,7 +1120,7 @@ void ChibiOS_K3::bench_imu_update()
         }
         last_retry_ms = now_ms;
         if (spi_started) {
-            spiStop(&SPID1);
+            k3_spi0_stop();
             spi_started = false;
         }
         current_bank = -1;

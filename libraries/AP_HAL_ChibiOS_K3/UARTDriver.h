@@ -4,17 +4,16 @@
 #include "AP_HAL_ChibiOS_K3_Namespace.h"
 
 /*
-  Console UARTDriver for the AM67/K3 board: a thin wrapper over a ChibiOS
-  SerialDriver (SD1 for the 40-pin header console). The SerialDriver pointer is
-  held as an opaque void* so ch.h/hal.h stay out of this header.
+  UARTDriver for the AM67/K3 board: a buffered XHAL SIO (interrupt-fed input
+  and output queues in front of the UART FIFO), through the k3_uart interface
+  of k3_xhal.h. The port is held opaquely so no ChibiOS header is needed here.
 
-  M3 scope: synchronous, blocking _write (reliable bring-up console). A buffered/
-  async path can come later.
+  Writes are non-blocking: callers check txspace() and cope with a short write.
 */
 class ChibiOS_K3::UARTDriver : public AP_HAL::UARTDriver
 {
 public:
-    explicit UARTDriver(void *serial_driver);
+    explicit UARTDriver(void *uart);
 
     bool is_initialized() override;
     bool tx_pending() override;
@@ -30,11 +29,11 @@ protected:
     bool _discard_input() override;
 
 private:
-    void *_sd;          // ChibiOS SerialDriver*
+    void *_uart;        // k3_uart_t
+    bool _buffers;      // queues allocated, by the first begin()
     bool _initialized;
-
     // TX diagnostics: bounded, first-few-calls-only (see .cpp). Not a
-    // behavior change -- purely for tracing the MAVLink TX path over trace0.
+    // behavior change -- purely for tracing the TX path over trace0.
     uint8_t _begin_count;
     uint8_t _write_trace_count;
 };

@@ -59,10 +59,13 @@ public:
     // periodically, not every loop tick.
     void     retry_pending();
 
-    // Re-writes the whole output configuration -- TBCTL prescale, TBPRD,
-    // CMPCTL and AQCTLA/AQCTLB -- on every enabled channel, every call. Safe
-    // every tick, never touches CMPA/CMPB, so a commanded pulse width is
-    // never disturbed.
+    // Keeps this firmware the owner of the output configuration -- TBCTL
+    // prescale, TBPRD, CMPCTL, AQCTLA/AQCTLB, and no software force on an
+    // enabled output. The registers are compared every call against what
+    // they held right after this firmware started the peripheral; on a
+    // difference the configuration is re-applied and the commanded widths
+    // written back, and the event is counted (reasserts()). Safe every tick:
+    // a few register reads when nothing changed.
     //
     // Widened from AQCTL-only 2026-08-03. Linux owns the PWM clock gate and
     // r5f-setup.sh brings each peripheral up by exporting its sysfs pwm0 and
@@ -73,8 +76,16 @@ public:
     // TBCTL/TBPRD/CMPCTL were previously written exactly once in
     // ehrpwm_start() and never revisited, so whichever side wrote last won
     // permanently. Reasserting all of it makes the R5F unconditionally the
-    // last writer regardless of who got there first.
+    // last writer regardless of who got there first. (The legacy driver
+    // rewrote it every tick; the XHAL driver re-applies a configuration only
+    // as a whole, compares back to zero, hence compare first.)
     void     reassert_outputs();
+
+    // Times reassert_outputs() found a peripheral written by someone else.
+    uint32_t reasserts() const
+    {
+        return _reasserts;
+    }
 
     /*
       Q-34 root-cause fix, 2026-07-30. Channels in this mask reject every
@@ -142,6 +153,7 @@ private:
 
     uint32_t _exclusive_mask = 0;
     uint32_t _foreign_blocked = 0;
+    uint32_t _reasserts = 0;
     uint16_t _freq_hz = 50;
     uint16_t _pulse_us[NUM_CH]   = {0};
     bool     _ch_enabled[NUM_CH] = {false};

@@ -4,7 +4,7 @@
 
 #include "Scheduler.h"
 #include <ch.h>
-#include <hal.h>
+#include "k3_xhal.h"
 #include <stdlib.h>
 #include <AP_Math/AP_Math.h>
 #include "hwdef/boot/trace.h"
@@ -24,7 +24,7 @@ void Scheduler::init()
     // Bring up the ChibiOS HAL and RT kernel (as the demo main() does). After
     // chSysInit() this thread becomes the ChibiOS main thread and the systick
     // starts, so AP_HAL time and delays work from here on.
-    halInit();
+    k3_hal_init();               // halInit()
     chSysInit();
     _main_thread = (void *)chThdGetSelfX();
     _initialized = false;

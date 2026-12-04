@@ -25,7 +25,7 @@
 
   One physical bus, one shared semaphore. Chip select is the McSPI channel
   number (channel n drives the SPI0_CSn pad), so switching device means
-  re-running spiStart() with that device's channel/mode/speed -- done inside
+  reconfiguring the driver with that device's channel/mode/speed -- done inside
   the bus lock, which every AP caller already holds via
   Device::get_semaphore().
 */

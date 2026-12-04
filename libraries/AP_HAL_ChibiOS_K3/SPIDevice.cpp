@@ -3,8 +3,7 @@
 #if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS_K3
 
 #include "SPIDevice.h"
-#include <ch.h>
-#include <hal.h>                // SPID1 = MCU_MCSPI0, SPIConfig
+#include "k3_xhal.h"            // MCU_MCSPI0 (SPID1) through the C shim
 #include <string.h>
 #include "hwdef/boot/trace.h"
 
@@ -76,26 +75,12 @@ bool SPIBus::apply_config(const SPIDeviceDesc &desc, uint32_t speed_hz)
         return true;
     }
 
-    SPIConfig cfg = {
-        .end_cb     = nullptr,
-        .speed      = speed_hz,
-        .mode       = desc.mode,
-        .cs_channel = desc.cs_channel,
-    };
-    spiStart(&SPID1, &cfg);
-    if (!SPID1.ready) {
+    if (!k3_spi0_start(desc.cs_channel, desc.mode, speed_hz)) {
+        _spi_started = false;
         trace_printf("spi: controller not ready (clock gated? Linux still bound "
                      "to 4b00000.spi?)\n");
         return false;
     }
-
-    /*
-      Board-level enable for the onboard IMU (MCU_GPIO0_12, active low).
-      Deliberately not part of spi_lld_start(): it touches MCU_GPIO0, a
-      peripheral the SPI driver does not own. Idempotent, so calling it on
-      every genuine reconfiguration costs one GPIO write.
-    */
-    am67_spi0_imu_enable();
 
     _cur_cs = desc.cs_channel;
     _cur_mode = desc.mode;
@@ -105,15 +90,18 @@ bool SPIBus::apply_config(const SPIDeviceDesc &desc, uint32_t speed_hz)
 }
 
 /*
-  All transfers are polled (spiPolledExchange), never the driver's
-  interrupt-driven spiExchange().
+  All transfers are polled (spi_lld_polled_exchange()), never the driver's
+  interrupt-driven exchange.
 
-  spiExchange() sleeps the calling thread until the transfer-complete interrupt
-  arrives and has no timeout: if that interrupt never comes -- gated module
-  clock, a channel that never asserts RX_FULL -- the caller is gone for good and
-  the board looks frozen with no diagnostic at all. That is exactly how the
-  first attempt at bench_imu.cpp failed. spi_lld_polled_exchange() busy-waits on
-  CHSTAT with a bounded loop and reports SPID1.xfer_timeout, so a dead bus costs
+  The legacy driver's spiExchange() slept the calling thread until the
+  transfer-complete interrupt arrived and had no timeout: if that interrupt
+  never came -- gated module clock, a channel that never asserts RX_FULL -- the
+  caller was gone for good and the board looked frozen with no diagnostic at
+  all. That is exactly how the first attempt at bench_imu.cpp failed. XHAL's
+  spiSynchronizeState() takes a timeout, so the interrupt path is an option
+  again, but stays unused until it has been measured on this bus.
+  spi_lld_polled_exchange() busy-waits on CHSTAT with a bounded loop and
+  reports a timeout (k3_spi0_exchange() returns false), so a dead bus costs
   milliseconds and says so.
 
   Byte-at-a-time also means no combined tx/rx staging buffer is needed for the
@@ -126,24 +114,23 @@ static bool bus_xfer_bytes(const uint8_t *send, uint32_t send_len,
 {
     bool ok = true;
 
-    spiSelect(&SPID1);
+    k3_spi0_select();
     for (uint32_t i = 0; i < send_len; i++) {
-        (void)spiPolledExchange(&SPID1, send[i]);
-        if (SPID1.xfer_timeout) {
+        uint8_t discard;
+        if (!k3_spi0_exchange(send[i], &discard)) {
             ok = false;
             break;
         }
     }
     if (ok) {
         for (uint32_t i = 0; i < recv_len; i++) {
-            recv[i] = (uint8_t)spiPolledExchange(&SPID1, 0);
-            if (SPID1.xfer_timeout) {
+            if (!k3_spi0_exchange(0, &recv[i])) {
                 ok = false;
                 break;
             }
         }
     }
-    spiUnselect(&SPID1);
+    k3_spi0_unselect();
     return ok;
 }
 
@@ -165,19 +152,20 @@ bool SPIBus::transfer_fullduplex(const uint8_t *send, uint8_t *recv,
 {
     bool ok = true;
 
-    spiSelect(&SPID1);
+    k3_spi0_select();
     for (uint32_t i = 0; i < len; i++) {
         const uint8_t out = (send != nullptr) ? send[i] : 0;
-        const uint8_t in = (uint8_t)spiPolledExchange(&SPID1, out);
+        uint8_t in;
+        const bool done = k3_spi0_exchange(out, &in);
         if (recv != nullptr) {
             recv[i] = in;
         }
-        if (SPID1.xfer_timeout) {
+        if (!done) {
             ok = false;
             break;
         }
     }
-    spiUnselect(&SPID1);
+    k3_spi0_unselect();
     return ok;
 }
 
@@ -215,8 +203,7 @@ void SPIBus::thread_loop()
             }
             /*
               Schedule from now rather than next_usec += period: if a callback
-              overruns its period (very possible at 250 kHz, see the device
-              table), accumulating the deficit would make it run back-to-back
+              overruns its period, accumulating the deficit would make it run back-to-back
               forever and monopolise the bus lock.
             */
             c.next_usec = now_us + c.period_usec;

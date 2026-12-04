@@ -66,9 +66,7 @@ void IPCUARTDriver::_end()
 void IPCUARTDriver::_flush()
 {
     // Nothing to do: a write is already in DDR by the time _write() returns.
-    // There is no FIFO, no interrupt and no pump to force (contrast
-    // UARTDriver::_flush(), which must force am67_uart1_tx_pump() because the
-    // THRE interrupt never fires -- Q-26).
+    // There is no FIFO, no interrupt and no pump to force.
 }
 
 uint32_t IPCUARTDriver::_available()

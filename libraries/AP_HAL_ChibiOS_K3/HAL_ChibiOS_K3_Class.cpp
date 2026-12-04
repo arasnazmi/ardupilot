@@ -35,12 +35,11 @@
 #include <AP_AHRS/AP_AHRS.h>               // AP::ahrs(), attitude for the ctl trace line
 #include <SRV_Channel/SRV_Channel.h>       // SRV_Channels::get_emergency_stop()
 #include <AP_Notify/AP_Notify.h>           // AP_Notify::flags.flight_mode
-#include <hal.h>   // for the ChibiOS SerialDriver SD1
+#include "k3_xhal.h"   // k3_uart1(): MAIN_UART1 behind XHAL's buffered SIO
 #include "hwdef/boot/trace.h"  // RemoteProc trace buffer (readable without UART)
 #include "hwdef/boot/ipc_ring.h"  // MAVLink transport to Linux (DR-016)
 #include "hwdef/boot/stack_paint.h"  // Q-25: SYS/main-thread stack high-water mark
-#include <am67_mailbox.h>
-#include <am67_wdt.h>   // M9: MCU RTI windowed watchdog  // remoteproc shutdown handshake with Linux
+#include "hwdef/boot/am67_mailbox.h"  // remoteproc shutdown handshake with Linux
 
 // --- driver instances ---
 // serial0 (SERIAL0) carries MAVLink 2, and as of DR-016 it is NOT a physical
@@ -54,7 +53,7 @@
 // used to share it with iBus, which meant MAVLink was TX-only -- QGC could
 // never talk back. SD1 now belongs entirely to ChibiOS_K3::RCInput (iBus on
 // pin 10) and is no longer an AP_HAL serial port at all. NOTE: that makes
-// RCInput::init() responsible for sdStart()ing it, since AP_SerialManager no
+// RCInput::init() responsible for starting it, since AP_SerialManager no
 // longer opens it for us.
 //
 // ChibiOS_K3::UARTDriver is consequently unused right now. It is kept, not
@@ -88,7 +87,7 @@ static Empty::AnalogIn analogIn;
    appeared to save and silently did not. */
 static ChibiOS_K3::Storage storageDriver;
 static Empty::GPIO gpioDriver;
-static ChibiOS_K3::RCInput rcinDriver((void *)&SD1);   // real: iBus on SD1 RX, pin 10
+static ChibiOS_K3::RCInput rcinDriver((void *)k3_uart1());   // real: iBus on UART1 RX, pin 10
 static ChibiOS_K3::RCOutput rcoutDriver;   // real: channel 0 -> EPWM0_A -> pin 29
 static ChibiOS_K3::Scheduler schedulerInstance;  // real (stub bodies until S3)
 static ChibiOS_K3::Util utilInstance;            // real (stub bodies until S3)
@@ -240,7 +239,7 @@ void HAL_ChibiOS_K3::run(int argc, char* const argv[], Callbacks* callbacks) con
        HAL_BOARD_CHIBIOS` (the stock ChibiOS HAL's board ID, not ours) --
        see board_drivers.cpp. Call it explicitly here instead. */
     rcin->init();
-    trace_printf("AP-K3: rcin->init done (iBus on SD1 RX, pin 10)\n");
+    trace_printf("AP-K3: rcin->init done (iBus on UART1 RX, pin 10)\n");
 
     /* PWM safety (M2): SERVOx_FUNCTION defaults to disabled and Storage is
        Empty:: (nothing persists), so SRV_Channels will not touch any output
@@ -322,27 +321,13 @@ void HAL_ChibiOS_K3::run(int argc, char* const argv[], Callbacks* callbacks) con
     spiDeviceManager.baro_ident();
 
     /*
-      M9 step 1: measure RTICLK, do NOT arm.
-
-      The DWWD timeout is (PRLD + 1) * 2^13 / RTICLK, and RTICLK for MCU_RTI is
-      set by device-tree clock parents this firmware neither configures nor can
-      read back. Arming against a guessed rate either never fires or resets the
-      board in a loop -- and a reset loop on a board whose only recovery is a
-      physical power cycle (Q-39) is an expensive way to learn the clock.
-      Report it, then arm in a later build with a number rather than a guess.
+      M9 (watchdog): not started. XHAL's RTIv1 WDG driver measures RTICLK and
+      arms the windowed watchdog in one drvStart(), and arming is a decision
+      for whoever owns the board's recovery story: a reset loop on a board
+      whose only recovery is a physical power cycle (Q-39) is the failure the
+      legacy measure-only step existed to avoid. HAL_USE_WDG is FALSE in
+      hwdef/cfg/xhalconf.h until that is decided.
     */
-    {
-        const uint32_t hz = am67_wdt_measure_clock();
-        if (hz == 0U) {
-            trace_printf("AP-K3: wdt: RTI down-counter did not advance -- "
-                         "module not clocked, or not ours\n");
-        } else {
-            trace_printf("AP-K3: wdt: MCU_RTI clock ~%u Hz, status=%x. "
-                         "1s timeout would need PRLD=%u\n",
-                         hz, am67_wdt_status(),
-                         (uint32_t)((hz / 8192U) - 1U));
-        }
-    }
 
     trace_printf("AP-K3: entering vehicle setup()\n");
     callbacks->setup();
@@ -351,16 +336,12 @@ void HAL_ChibiOS_K3::run(int argc, char* const argv[], Callbacks* callbacks) con
     scheduler->set_system_initialized();
 
     /* Steady-state health report, low rate (5 s) so it does not flood the
-       16 KiB trace buffer. Answers the two open questions at once:
+       16 KiB trace buffer.
          loops=   main loop rate. ~50-400/5s means wait_for_sample() is
                   pacing correctly; a huge number means _have_sample is
                   never being cleared (ins.update() not running) and the
                   loop is free-running.
-         thr=     cumulative writes to the AM67 UART1 THR register. Kept, but
-                  it no longer says anything about MAVLink: that moved to the
-                  shared-memory rings (DR-016) and SD1 is RX-only for iBus
-                  now, so this should sit still. See the mav= line below for
-                  link health. */
+       MAVLink link health is the mav= line below. */
     for (;;) {
         // Drain iBus bytes before running vehicle code this tick, so
         // read_radio() (an AP_Scheduler fast task) sees fresh data.
@@ -452,21 +433,6 @@ void HAL_ChibiOS_K3::run(int argc, char* const argv[], Callbacks* callbacks) con
             spiDeviceManager.bus_length_diag();
         }
 #endif
-
-        // SD1 TX no longer has a pad at all: MAVLink moved to the rings
-        // (DR-016), and as of 2026-08-03 the epwm0-gpio5-gpio14 overlay takes
-        // pin 8 for EHRPWM0_B and reconfigures main_uart1 to an RX-only pin
-        // group. UART1 is receive-only hardware now -- pin 10, iBus, owned by
-        // RCInput.
-        //
-        // Kept anyway, as a drain rather than a pump: the THRE interrupt does
-        // not fire on this UART (Q-26), so a write to SD1 from anywhere would
-        // otherwise fill the TX queue and block its writer forever. With no TX
-        // pad those bytes cannot reach a wire either way, so this exists to
-        // ensure that mistake fails harmlessly instead of hanging the main
-        // loop. A non-zero tx= in the alive line means someone is writing to a
-        // port that physically cannot transmit.
-        const uint32_t tx_queued = am67_uart1_tx_pump();
 
         static uint32_t loops;
         static uint32_t last_report_ms;
@@ -655,14 +621,17 @@ void HAL_ChibiOS_K3::run(int argc, char* const argv[], Callbacks* callbacks) con
                With PT_ENABLE=1 it inverts: climbing at roughly loop rate x 4
                is the proof that a second writer really was competing, and a
                frozen 0 while the scope dances would mean the competing writer
-               is something else and the fix is aimed wrong. */
-            trace_printf("AP-K3: alive t=%ums loops=%u txq=%u pwmblk=%u stackhw=%u/%u uart[notify=%u isr=%u thre=%u fifo=%u deq=%u thr=%u]\n",
-                         now_ms, loops, tx_queued,
+               is something else and the fix is aimed wrong.
+
+               pwmre= times RCOutput::reassert_outputs() found a PWM peripheral
+               reprogrammed behind this firmware's back and restored it. A
+               count that settles after boot is the Linux sysfs setup racing
+               us; one that keeps climbing is a live second writer. */
+            trace_printf("AP-K3: alive t=%ums loops=%u pwmblk=%u pwmre=%u stackhw=%u/%u\n",
+                         now_ms, loops,
                          rcoutDriver.foreign_writes_blocked(),
-                         stack_paint_highwater(), stack_paint_total(),
-                         am67_uart1_notify_count, am67_uart1_isr_count,
-                         am67_uart1_thre_count, am67_uart1_load_fifo_count,
-                         am67_uart1_bytes_dequeued, am67_uart1_thr_writes);
+                         rcoutDriver.reasserts(),
+                         stack_paint_highwater(), stack_paint_total());
         }
     }
 }

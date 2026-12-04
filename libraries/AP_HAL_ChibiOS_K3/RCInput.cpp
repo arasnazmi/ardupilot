@@ -3,26 +3,39 @@
 #if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS_K3
 
 #include "RCInput.h"
-#include <ch.h>
-#include <hal.h>
+#include "k3_xhal.h"
 #include <AP_RCProtocol/AP_RCProtocol.h>
 #include "hwdef/boot/trace.h"
 
 using namespace ChibiOS_K3;
 
-RCInput::RCInput(void *serial_driver) :
-    _sd(serial_driver)
+/*
+  XHAL's UART driver is SIO only, a thin layer over the hardware FIFO. The
+  buffered SIO wrapper (k3_uart, k3_xhal.c) puts an interrupt-fed input queue
+  in front of it, which is what the legacy SerialDriver SD1 was.
+
+  The input queue keeps the 512 bytes SD1 had (SERIAL_BUFFERS_SIZE, raised from
+  64 as part of the Q-36 mitigation): ~123 ms of iBus, see update(). The
+  output queue is never written, UART1 has no TX pad (see RCOutput.h), but the
+  wrapper requires one.
+*/
+static constexpr size_t RX_QUEUE_SIZE = 512;
+static uint8_t rx_queue_buf[RX_QUEUE_SIZE];
+static uint8_t tx_queue_buf[16];
+
+RCInput::RCInput(void *uart) :
+    _uart(uart)
 {
 }
 
 void RCInput::init()
 {
     /*
-      RCInput owns SD1 outright as of DR-016, and that includes starting it.
+      RCInput owns UART1 outright as of DR-016, and that includes starting it.
 
       This used to be done for us: serial0 was SD1, so AP_SerialManager's
       serial0->begin(SERIAL0_BAUD) ran sdStart() during callbacks->setup().
-      MAVLink has since moved to the shared-memory rings (IPCUARTDriver), SD1
+      MAVLink has since moved to the shared-memory rings (IPCUARTDriver), UART1
       is no longer an AP_HAL serial port, and nothing else in the boot path
       opens it. Without this call the receiver line is dead and the only
       symptom is `ibus: NO BYTES AT ALL` -- which looks exactly like a wiring
@@ -32,26 +45,25 @@ void RCInput::init()
       rather than taken from a parameter. It is also what process_byte() below
       is told the line rate is; the two must agree.
     */
-    SerialDriver *sd = (SerialDriver *)_sd;
-    SerialConfig cfg = { IBUS_BAUD };
-    sdStart(sd, &cfg);
+    const bool started = k3_uart_start((k3_uart_t *)_uart, IBUS_BAUD,
+                                       rx_queue_buf, sizeof(rx_queue_buf),
+                                       tx_queue_buf, sizeof(tx_queue_buf));
 
     AP::RC().init();
-    trace_printf("AP-K3: RCInput init, iBus on UART1 RX (pin 10) @%u, SD1 started here\n",
-                 (uint32_t)IBUS_BAUD);
+    trace_printf("AP-K3: RCInput init, iBus on UART1 RX (pin 10) @%u, %s\n",
+                 (uint32_t)IBUS_BAUD, started ? "started" : "START FAILED");
 }
 
 void RCInput::update()
 {
-    SerialDriver *sd = (SerialDriver *)_sd;
     uint8_t b[64];
     size_t n = 0;
 
     /*
       Drain until the queue is actually empty, not just one bufferful.
 
-      SERIAL_BUFFERS_SIZE is 512 (hwdef/cfg/halconf.h, raised from 64 as part
-      of the Q-36 mitigation), so the RX queue holds ~123 ms of iBus (32-byte
+      RX_QUEUE_SIZE is 512 (raised from 64 as part of the Q-36 mitigation,
+      see the top of this file), so the RX queue holds ~123 ms of iBus (32-byte
       frames at 130 Hz, ~4160 B/s). Any main-loop iteration longer than that
       still overflows the queue and ChibiOS still drops the excess on the
       floor. Dropped bytes corrupt iBus framing, and AP_RCProtocol's channel
@@ -71,9 +83,9 @@ void RCInput::update()
       of the loop. Sized to drain a full queue in one tick -- less than that
       and a burst arriving after a stall could never be caught up on.
     */
-    constexpr size_t RX_DRAIN_MAX_BYTES = SERIAL_BUFFERS_SIZE;
+    constexpr size_t RX_DRAIN_MAX_BYTES = RX_QUEUE_SIZE;
     while (n < RX_DRAIN_MAX_BYTES) {
-        const size_t got = chnReadTimeout(sd, b, sizeof(b), TIME_IMMEDIATE);
+        const size_t got = k3_uart_read((k3_uart_t *)_uart, b, sizeof(b));
         if (got == 0) {
             break;
         }

@@ -5,8 +5,7 @@
 #include "bench_passthrough.h"
 #include "RCOutput.h"           // ChibiOS_K3::RCOutput::write_exclusive()
 #include <AP_RCProtocol/AP_RCProtocol.h>
-#include <hal.h>                // AM67_EPWM0_BASE (board.h)
-#include <am67_epwm.h>          // ehrpwm_read_cmp (shadow readback, diagnostics only)
+#include "k3_xhal.h"            // k3_epwm_compare_reg(), diagnostics only
 #include "hwdef/boot/trace.h"
 
 extern const AP_HAL::HAL& hal;
@@ -398,7 +397,7 @@ void bench_passthrough_update()
                  (uint32_t)motor_us[0], (uint32_t)motor_us[1],
                  (uint32_t)motor_us[2], (uint32_t)motor_us[3],
                  (uint32_t)g_ch[IB_ROLL], (uint32_t)g_ch[IB_PITCH], (uint32_t)g_ch[IB_YAW],
-                 (uint32_t)ehrpwm_read_cmp(AM67_EPWM0_BASE, false),
+                 (uint32_t)k3_epwm_compare_reg(0, 0),
                  (uint32_t)AP::RC().num_channels());
 }
 
