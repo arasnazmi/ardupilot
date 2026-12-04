@@ -42,3 +42,7 @@
 [submodule "modules/littlefs"]
 	path = modules/littlefs
 	url = https://github.com/ArduPilot/littlefs.git
+[submodule "modules/ChibiOS-R5F"]
+	path = modules/ChibiOS-R5F
+	url = https://github.com/t3gemstone/chibios.git
+	branch = ardupilot-r5f
