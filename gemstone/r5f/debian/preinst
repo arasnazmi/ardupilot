@@ -1,0 +1,20 @@
+#!/bin/sh
+# T3 Foundation Gemstone Project [t3gemstone.org]
+# SPDX-License-Identifier: Apache-2.0
+
+set -e
+
+PKG=t3-gem-ardupilot-r5f
+
+# The link Linux boots the MCU R5F from. The board image ships its own
+# firmware under this name, outside of any package, which dpkg would
+# silently overwrite with this package's link and later delete. Divert it
+# before unpacking: the image's file is moved aside to <path>.distrib, and
+# postrm puts it back when the package is removed.
+FW_LINK=/lib/firmware/j722s-mcu-r5f0_0-fw
+
+if [ "$1" != install ] && [ "$1" != upgrade ]; then
+    exit 0
+fi
+
+dpkg-divert --package "$PKG" --divert "$FW_LINK.distrib" --rename --quiet --add "$FW_LINK"

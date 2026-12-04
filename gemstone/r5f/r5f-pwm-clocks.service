@@ -7,7 +7,7 @@ Before=basic.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/r5f-pwm-clocks.sh
+ExecStart=/usr/lib/t3-gem-ardupilot-r5f/r5f-pwm-clocks.sh
 RemainAfterExit=yes
 
 [Install]

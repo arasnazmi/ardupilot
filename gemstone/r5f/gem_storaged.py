@@ -15,10 +15,11 @@ Runs on the board as a systemd service (gem-storaged.service), not over SSH:
 an SSH-launched version once raced the firmware's 60 s storage wait after a
 reboot and persisted a blank image over a real calibration.
 
-Persists to gem_storage.bin next to this script. Bulk sync: the R5F bumps
-dirty_seq after any change to the shared 16 KiB image; this daemon reads the
-whole image back, writes it to disk, then publishes saved_seq = that
-dirty_seq.
+Persists to /var/lib/gem-storaged/gem_storage.bin, the service's
+StateDirectory; installed by the t3-gem-ardupilot-r5f package. Bulk sync: the
+R5F bumps dirty_seq after any change to the shared 16 KiB image; this daemon
+reads the whole image back, writes it to disk, then publishes saved_seq =
+that dirty_seq.
 
 AP_FLAKE8_CLEAN
 """
@@ -42,7 +43,7 @@ IPC_RING_MAGIC = 0x474D4156  # 'GMAV'
 RING_OFF_MAGIC = 0x00
 RING_OFF_R5F_ALIVE = 0x38
 
-STORAGE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gem_storage.bin")
+STORAGE_FILE = "/var/lib/gem-storaged/gem_storage.bin"
 
 # Control block field offsets from IPC_STORAGE_CTRL_OFFSET (all uint32 LE)
 OFF_MAGIC = 0

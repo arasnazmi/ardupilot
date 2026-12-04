@@ -1,0 +1,86 @@
+#!/bin/sh
+# T3 Foundation Gemstone Project [t3gemstone.org]
+# SPDX-License-Identifier: Apache-2.0
+
+set -e
+
+PKG=t3-gem-ardupilot-r5f
+UENV_FILE=$DPKG_ROOT/boot/uEnv.txt
+FW_LINK=/lib/firmware/j722s-mcu-r5f0_0-fw
+STATE_DIR=$DPKG_ROOT/var/lib/gem-storaged
+OVERLAYS="k3-am67a-t3-gem-o1-pwm-epwm0-gpio5-gpio14.dtbo k3-am67a-t3-gem-o1-pwm-epwm1-gpio6-gpio13.dtbo"
+
+# Drop the motor overlays from every overlays= line, together with any entry
+# that has a directory prefix (dir/name). Other entries and lines are kept as
+# they are.
+remove_overlays() {
+    if [ ! -f "$UENV_FILE" ]; then
+        return 0
+    fi
+
+    tmp=$(mktemp "$UENV_FILE.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+
+    awk -v drop="$OVERLAYS" '
+        BEGIN {
+            nd = split(drop, d, " ")
+            for (i = 1; i <= nd; i++)
+                gone[d[i]] = 1
+        }
+        function base(w) {
+            sub(/.*\//, "", w)
+            return w
+        }
+        /^overlays=/ {
+            cr = sub(/\r$/, "")
+            n = split(substr($0, length("overlays=") + 1), words, /[ \t]+/)
+            kept = ""
+            found = 0
+            for (i = 1; i <= n; i++) {
+                if (words[i] == "")
+                    continue
+                if (base(words[i]) in gone)
+                    found = 1
+                else
+                    kept = kept (kept == "" ? "" : " ") words[i]
+            }
+            if (found)
+                $0 = "overlays=" kept
+            if (cr)
+                $0 = $0 "\r"
+        }
+        { print }
+    ' "$UENV_FILE" > "$tmp"
+
+    if ! cmp -s "$tmp" "$UENV_FILE"; then
+        # Write in place so that the file keeps its owner and mode.
+        cat "$tmp" > "$UENV_FILE"
+        echo "$UENV_FILE: removed the motor overlays from the overlays= line."
+    fi
+}
+
+# Undo the diversion made by preinst. dpkg has removed this package's link by
+# now, so the image's firmware moves back from <path>.distrib.
+restore_firmware() {
+    dpkg-divert --package "$PKG" --divert "$FW_LINK.distrib" --rename --quiet --remove "$FW_LINK"
+}
+
+# An upgrade keeps the overlays and the diversion, and purge runs after
+# remove, which has already undone them.
+case "$1" in
+    remove)
+        remove_overlays
+        restore_firmware
+        if [ -z "$DPKG_ROOT" ] && [ -d /run/systemd/system ]; then
+            systemctl daemon-reload
+        fi
+        echo "Reboot to boot the stock firmware on the MCU R5F."
+        ;;
+    purge)
+        # The parameters and calibration the firmware saved.
+        rm -rf "$STATE_DIR"
+        ;;
+    abort-install)
+        restore_firmware
+        ;;
+esac

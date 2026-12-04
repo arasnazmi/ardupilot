@@ -1,0 +1,20 @@
+Package: t3-gem-ardupilot-r5f
+Version: @VERSION@
+Architecture: arm64
+Installed-Size: @INSTALLED_SIZE@
+Maintainer: T3 Gemstone Project Development Team <support@t3gemstone.org>
+Section: misc
+Priority: optional
+Depends: python3, systemd
+Conflicts: t3-gem-ardupilot
+Homepage: https://docs.t3gemstone.org
+Description: ArduPilot (ArduCopter) on the MCU R5F of the T3 Gemstone O1
+ ArduCopter built for the Cortex-R5F of the AM67A MCU domain, on ChibiOS,
+ and what Linux provides it with: the firmware is booted on the MCU R5F by
+ remoteproc, MCU_MCSPI0 (IMU, barometer) is released to it, the EHRPWM
+ clocks of the motor outputs are kept running, and gem-storaged keeps its
+ parameters in /var/lib/gem-storaged.
+ .
+ The stock MCU R5F firmware is diverted to j722s-mcu-r5f0_0-fw.distrib and
+ comes back when the package is removed. Runs instead of t3-gem-ardupilot,
+ which drives the same sensors and outputs from Linux.

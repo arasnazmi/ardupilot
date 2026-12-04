@@ -9,10 +9,12 @@ Before=basic.target
 Type=simple
 # Waits for the firmware to publish the storage block, and publishes the
 # image again each time the firmware restarts. Restart is only for crashes.
-ExecStart=/usr/bin/python3 -I /home/gemstone/gem_storaged.py
+ExecStart=/usr/bin/python3 -I /usr/lib/t3-gem-ardupilot-r5f/gem_storaged.py
 Restart=always
 RestartSec=2
 User=root
+# /var/lib/gem-storaged, where the parameters are kept
+StateDirectory=gem-storaged
 
 [Install]
 WantedBy=sysinit.target

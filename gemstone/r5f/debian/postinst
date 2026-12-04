@@ -1,0 +1,131 @@
+#!/bin/sh
+# T3 Foundation Gemstone Project [t3gemstone.org]
+# SPDX-License-Identifier: Apache-2.0
+
+set -e
+
+PKG=t3-gem-ardupilot-r5f
+BOOT_DIR=$DPKG_ROOT/boot
+UENV_FILE=$BOOT_DIR/uEnv.txt
+UNITS="r5f-spi-release.service r5f-pwm-clocks.service gem-storaged.service"
+STORAGE=$DPKG_ROOT/var/lib/gem-storaged/gem_storage.bin
+# Where the setups this package replaces kept the parameters.
+OLD_STORAGE=$DPKG_ROOT/home/gemstone/gem_storage.bin
+
+# Motor outputs 1-4: EHRPWM0 A/B on header pins 29 and 8, EHRPWM1 A/B on
+# pins 31 and 33. The EHRPWM0 overlay also turns MAIN_UART1 into the RX-only
+# pin group the iBus input on pin 10 uses.
+OVERLAYS="k3-am67a-t3-gem-o1-pwm-epwm0-gpio5-gpio14.dtbo k3-am67a-t3-gem-o1-pwm-epwm1-gpio6-gpio13.dtbo"
+
+# Act on a fresh install, an upgrade or dpkg-reconfigure only.
+if [ "$1" != configure ]; then
+    exit 0
+fi
+
+# Keep the calibration of an earlier setup that stored the parameters in the
+# gemstone home directory. Never overwrites parameters already here.
+if [ ! -e "$STORAGE" ] && [ -f "$OLD_STORAGE" ]; then
+    install -d -m 0755 "$(dirname "$STORAGE")"
+    cp -p "$OLD_STORAGE" "$STORAGE"
+    echo "Parameters copied from $OLD_STORAGE to $STORAGE."
+fi
+
+# U-Boot applies the last definition of a variable, so only the last
+# overlays= line matters. Its other EHRPWM0/EHRPWM1 overlays mux the same
+# modules onto single pins and are dropped; the motor overlays are appended
+# unless already there. An entry with a directory prefix (dir/name) counts
+# as the same overlay. Other entries and lines are kept as they are.
+update_overlays() {
+    for ov in $OVERLAYS; do
+        if [ -z "$(find "$BOOT_DIR" -name "$ov" -print -quit 2>/dev/null)" ]; then
+            echo "WARNING: $ov not found under $BOOT_DIR, overlays not changed." >&2
+            echo "         The motor outputs need it in the overlays= line of $UENV_FILE." >&2
+            return 0
+        fi
+    done
+
+    line=$(grep -n '^overlays=' "$UENV_FILE" | tail -n 1 | cut -d: -f1)
+    if [ -z "$line" ]; then
+        # No overlays= line yet, add one to the end of the file.
+        if [ -n "$(tail -c 1 "$UENV_FILE")" ]; then
+            echo >> "$UENV_FILE"
+        fi
+        echo "overlays=$OVERLAYS" >> "$UENV_FILE"
+        echo "$UENV_FILE: added overlays=$OVERLAYS."
+        return 0
+    fi
+
+    tmp=$(mktemp "$UENV_FILE.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+
+    awk -v n="$line" -v want="$OVERLAYS" '
+        function base(w) {
+            sub(/.*\//, "", w)
+            return w
+        }
+        NR == n {
+            cr = sub(/\r$/, "")
+            nw = split(want, wanted, " ")
+            for (i = 1; i <= nw; i++)
+                keep[wanted[i]] = 1
+            m = split(substr($0, length("overlays=") + 1), words, /[ \t]+/)
+            out = ""
+            for (i = 1; i <= m; i++) {
+                if (words[i] == "")
+                    continue
+                b = base(words[i])
+                if (b ~ /^k3-am67a-t3-gem-o1-pwm-epwm[01]-.*\.dtbo$/ && !(b in keep)) {
+                    print "dropped " words[i] > "/dev/stderr"
+                    continue
+                }
+                if (b in keep)
+                    have[b] = 1
+                out = out (out == "" ? "" : " ") words[i]
+            }
+            for (i = 1; i <= nw; i++)
+                if (!(wanted[i] in have))
+                    out = out (out == "" ? "" : " ") wanted[i]
+            $0 = "overlays=" out
+            if (cr)
+                $0 = $0 "\r"
+        }
+        { print }
+    ' "$UENV_FILE" > "$tmp"
+
+    if cmp -s "$tmp" "$UENV_FILE"; then
+        echo "$UENV_FILE: motor overlays already in the overlays= line."
+    else
+        echo "$UENV_FILE: overlays= line was:"
+        sed -n "${line}p" "$UENV_FILE"
+        # Write in place so that the file keeps its owner and mode.
+        cat "$tmp" > "$UENV_FILE"
+        echo "$UENV_FILE: motor overlays set."
+    fi
+}
+
+if [ -f "$UENV_FILE" ]; then
+    update_overlays
+else
+    echo "WARNING: $UENV_FILE not found, motor overlays not enabled." >&2
+    echo "         Add $OVERLAYS to the overlays= line manually." >&2
+fi
+
+# A unit file of the same name in /etc, from a manual setup, would take the
+# place of the packaged one.
+for unit in $UNITS; do
+    if [ -f "$DPKG_ROOT/etc/systemd/system/$unit" ] && [ ! -L "$DPKG_ROOT/etc/systemd/system/$unit" ]; then
+        echo "WARNING: $DPKG_ROOT/etc/systemd/system/$unit overrides the packaged unit; remove it." >&2
+    fi
+done
+
+systemctl ${DPKG_ROOT:+--root="$DPKG_ROOT"} enable --quiet $UNITS
+if [ -z "$DPKG_ROOT" ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    # On an upgrade, pick up the new daemon. A running firmware is not
+    # disturbed: the daemon adopts its parameters once it sees it alive.
+    if [ -n "$2" ]; then
+        systemctl try-restart gem-storaged.service
+    fi
+fi
+
+echo "A reboot is required to boot ArduPilot on the MCU R5F."
