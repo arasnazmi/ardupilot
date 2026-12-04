@@ -71,6 +71,12 @@ tasks:
           mkdir -p "{{ .TOOLCHAINS_DIR }}"
           tar xf "{{ .DOWNLOAD_DIR }}/t3gemstone-toolchains-${DISTRO_BASE}-${DISTRO_SUITE}.tar.gz" --directory "{{ .TOOLCHAINS_DIR }}"
         fi
+      - task: venv
+
+  venv:
+    internal: true
+    silent: true
+    cmds:
       - |
         python3 -m venv "{{ .VENV_DIR }}"
         export PATH="{{ .VENV_DIR }}/bin:$PATH"
@@ -258,6 +264,72 @@ tasks:
         echo ""
         echo "Package ready: ${DEB_FILE}"
         echo "Vehicles included:${FOUND}"
+
+  build-r5f:
+    desc: 'Build ArduCopter for the MCU R5F (board GemstoneO1R5F)'
+    preconditions:
+      - sh: command -v arm-none-eabi-gcc
+        msg: "You must install the Arm cross compiler: sudo apt install gcc-arm-none-eabi"
+      - sh: test -d modules/ChibiOS-R5F/os
+        msg: "You must check out ChibiOS for the MCU R5F: git submodule update --init modules/ChibiOS-R5F"
+    cmds:
+      - task: venv
+      - |
+        set -e
+        export PATH="{{ .VENV_DIR }}/bin:$PATH"
+        {{ .WAF }} configure --board=GemstoneO1R5F
+        {{ .WAF }} copter
+
+  build-deb-r5f:
+    desc: 'Build t3-gem-ardupilot-r5f.deb, ArduCopter on the MCU R5F'
+    silent: true
+    vars:
+      PKG_NAME: 't3-gem-ardupilot-r5f'
+      PKG_BASE_VERSION: '1.0.0'
+      # commit count keeps every new commit (and rebases onto newer upstream) upgradable
+      PKG_GIT_VERSION:
+        sh: echo "$(git rev-list --count HEAD).g$(git rev-parse --short HEAD)"
+      PKG_VERSION: '{{.VERSION | default (printf "%s+git%s" .PKG_BASE_VERSION .PKG_GIT_VERSION)}}'
+      BUILD_ROOT: '.deb_build/{{.PKG_NAME}}_{{.PKG_VERSION}}'
+      PKG_LIB_DIR: '/usr/lib/{{.PKG_NAME}}'
+      SRC_DIR: 'gemstone/r5f'
+    preconditions:
+      - sh: command -v dpkg-deb
+        msg: "You must install dpkg-dev: sudo apt install dpkg-dev"
+    cmds:
+      - task: build-r5f
+      - |
+        set -e
+        BUILD_ROOT="{{.BUILD_ROOT}}"
+        rm -rf "${BUILD_ROOT}"
+        install -d "${BUILD_ROOT}/DEBIAN" "${BUILD_ROOT}/lib/firmware" \
+          "${BUILD_ROOT}/lib/systemd/system" "${BUILD_ROOT}{{.PKG_LIB_DIR}}"
+
+        # remoteproc loads the program segments and reads the resource table
+        # section, so the debug sections stay behind in the build tree.
+        arm-none-eabi-strip --strip-debug -o "${BUILD_ROOT}/lib/firmware/arducopter-r5f.elf" \
+          build/GemstoneO1R5F/bin/arducopter
+        chmod 644 "${BUILD_ROOT}/lib/firmware/arducopter-r5f.elf"
+        # The name Linux boots the MCU R5F from; preinst diverts the image's own file.
+        ln -s arducopter-r5f.elf "${BUILD_ROOT}/lib/firmware/j722s-mcu-r5f0_0-fw"
+
+        install -m 644 {{.SRC_DIR}}/r5f-spi-release.service {{.SRC_DIR}}/r5f-pwm-clocks.service \
+          {{.SRC_DIR}}/gem-storaged.service "${BUILD_ROOT}/lib/systemd/system/"
+        install -m 755 {{.SRC_DIR}}/r5f-pwm-clocks.sh "${BUILD_ROOT}{{.PKG_LIB_DIR}}/"
+        install -m 644 {{.SRC_DIR}}/gem_storaged.py "${BUILD_ROOT}{{.PKG_LIB_DIR}}/"
+
+        INSTALLED_SIZE=$(du -sk --exclude=DEBIAN "${BUILD_ROOT}" | cut -f1)
+        sed -e "s/@VERSION@/{{.PKG_VERSION}}/" -e "s/@INSTALLED_SIZE@/${INSTALLED_SIZE}/" \
+          {{.SRC_DIR}}/debian/control > "${BUILD_ROOT}/DEBIAN/control"
+        install -m 755 {{.SRC_DIR}}/debian/preinst {{.SRC_DIR}}/debian/postinst \
+          {{.SRC_DIR}}/debian/prerm {{.SRC_DIR}}/debian/postrm "${BUILD_ROOT}/DEBIAN/"
+
+        # Directories 755 and files 644 or 755 whatever the umask was.
+        chmod -R u=rwX,go=rX "${BUILD_ROOT}"
+        DEB_FILE="{{.PKG_NAME}}_{{.PKG_VERSION}}_arm64.deb"
+        dpkg-deb --build --root-owner-group "${BUILD_ROOT}" "${DEB_FILE}"
+        echo ""
+        echo "Package ready: ${DEB_FILE}"
 
   board-setup:
     desc: 'Prepare T3 Gemstone board for running ArduPilot'
