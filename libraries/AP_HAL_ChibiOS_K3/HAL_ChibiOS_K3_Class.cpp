@@ -27,6 +27,7 @@
 #include "SPIDevice.h"
 #include "I2CDevice.h"
 #include "AnalogIn.h"
+#include "GPIO.h"
 #include "Storage.h"
 #include "bench_passthrough.h"
 #include "bench_imu.h"
@@ -88,7 +89,7 @@ static ChibiOS_K3::AnalogIn analogIn;   // ADS1115 on the header I2C bus, if fit
    Empty::Storage read back zeros and discarded every write, so parameters
    appeared to save and silently did not. */
 static ChibiOS_K3::Storage storageDriver;
-static Empty::GPIO gpioDriver;
+static ChibiOS_K3::GPIO gpioDriver;   // user LEDs and the buzzer line
 static ChibiOS_K3::RCInput rcinDriver((void *)k3_uart1());   // real: iBus on UART1 RX, pin 10
 static ChibiOS_K3::RCOutput rcoutDriver;   // real: channel 0 -> EPWM0_A -> pin 29
 static ChibiOS_K3::Scheduler schedulerInstance;  // real (stub bodies until S3)

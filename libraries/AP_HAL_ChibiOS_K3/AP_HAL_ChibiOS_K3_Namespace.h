@@ -35,5 +35,7 @@ class I2CDevice;
 class I2CDeviceManager;
 class AnalogIn;
 class AnalogSource;
+class GPIO;
+class DigitalSource;
 class Storage;
 }
