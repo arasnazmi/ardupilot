@@ -1,5 +1,5 @@
 [Unit]
-Description=Release MCU_MCSPI0 (4b00000.spi) to the ArduPilot firmware on the MCU R5F
+Description=Hand MCU_I2C0, MCU_MCSPI0 and the buzzer line over to the ArduPilot firmware on the MCU R5F
 Documentation=https://docs.t3gemstone.org
 DefaultDependencies=no
 After=sysinit.target
@@ -8,9 +8,18 @@ Conflicts=arducopter.service arduplane.service ardurover.service ardusub.service
 
 [Service]
 Type=oneshot
-# The R5F firmware waits up to 60 s at boot for this unbind before it probes
-# the IMU (wait_for_imu_bus()). Linux binds omap2_mcspi from the device tree
-# on every boot, hence a service rather than a one-off command.
+# The R5F firmware waits up to 60 s at boot for the SPI unbind before it
+# probes the IMU (wait_for_imu_bus()). Linux binds both drivers from the
+# device tree on every boot, hence a service rather than a one-off command.
+# I2C and the buzzer line first: the firmware takes the SPI unbind to mean
+# that the rest is ready too, and starts using it right after.
+#
+# Buzzer: header GPIO26 (pin 37), MAIN GPIO0 line 36. Linux keeps the line,
+# exported as an output so that its pad drives; the firmware only sets and
+# clears it. The user LEDs need nothing: leds-gpio already holds them as
+# outputs. Not fatal ("-"): without it only the buzzer stays silent.
+ExecStart=-/bin/sh -c 'for c in /sys/class/gpio/gpiochip*; do if [ "$$(cat $$c/label)" = 600000.gpio ]; then n=$$(($$(cat $$c/base) + 36)); [ -e /sys/class/gpio/gpio$$n ] || echo $$n > /sys/class/gpio/export; echo low > /sys/class/gpio/gpio$$n/direction; fi; done'
+ExecStart=/bin/sh -c 'if [ -e /sys/bus/platform/drivers/omap_i2c/4900000.i2c ]; then echo 4900000.i2c > /sys/bus/platform/drivers/omap_i2c/unbind; fi'
 ExecStart=/bin/sh -c 'if [ -e /sys/bus/platform/drivers/omap2_mcspi/4b00000.spi ]; then echo 4b00000.spi > /sys/bus/platform/drivers/omap2_mcspi/unbind; fi'
 RemainAfterExit=yes
 
