@@ -41,8 +41,8 @@ extern const AP_HAL::HAL& hal;
       1000us on signal loss; this FS-iA10B otherwise holds the last value
       and keeps streaming at full rate with the transmitter off, so this
       alone cannot catch transmitter loss).
-    - No watchdog exists (M9): a faulted R5F latches the last commanded
-      pulse width indefinitely.
+    - The watchdog resets nothing on this board (Watchdog.h): a faulted R5F
+      latches the last commanded pulse width indefinitely.
 */
 
 namespace

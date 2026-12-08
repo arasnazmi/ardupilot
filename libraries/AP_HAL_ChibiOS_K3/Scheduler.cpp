@@ -3,6 +3,7 @@
 #if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS_K3
 
 #include "Scheduler.h"
+#include "Watchdog.h"
 #include <ch.h>
 #include "k3_xhal.h"
 #include <stdlib.h>
@@ -190,6 +191,11 @@ void Scheduler::_timer_thread(void *arg)
     Scheduler *sched = (Scheduler *)arg;
     while (true) {
         chThdSleepMicroseconds(1000);
+        // The main thread said it will be busy for a while: service the
+        // watchdog for it, as stock AP_HAL_ChibiOS does.
+        if (sched->in_expected_delay()) {
+            sched->watchdog_pat();
+        }
         if (!sched->_initialized) {
             continue;
         }
@@ -245,6 +251,75 @@ void Scheduler::reboot(bool hold_in_bootloader)
 bool Scheduler::in_main_thread() const
 {
     return (void *)chThdGetSelfX() == _main_thread;
+}
+
+/*
+  The main thread announces a stretch it will spend away from the loop; the
+  timer thread services the watchdog until it ends. A zero closes the
+  innermost announcement. As stock AP_HAL_ChibiOS.
+*/
+void Scheduler::expect_delay_ms(uint32_t ms)
+{
+    if (!in_main_thread()) {
+        return;
+    }
+    watchdog_pat();
+
+    if (ms == 0) {
+        if (_expect_delay_nesting > 0) {
+            _expect_delay_nesting--;
+        }
+        if (_expect_delay_nesting == 0) {
+            _expect_delay_start = 0;
+        }
+        return;
+    }
+    const uint32_t now = AP_HAL::millis();
+    if (_expect_delay_start != 0) {
+        // Extend a window already open, never shorten it.
+        const uint32_t done = now - _expect_delay_start;
+        if (_expect_delay_length > done) {
+            ms = MAX(ms, _expect_delay_length - done);
+        }
+    }
+    _expect_delay_start = now;
+    _expect_delay_length = ms;
+    _expect_delay_nesting++;
+}
+
+bool Scheduler::in_expected_delay() const
+{
+    if (!_initialized) {
+        // setup() is one long expected delay.
+        return true;
+    }
+    if (_expect_delay_start != 0 &&
+        AP_HAL::millis() - _expect_delay_start <= _expect_delay_length) {
+        return true;
+    }
+    return false;
+}
+
+void Scheduler::watchdog_pat()
+{
+    ChibiOS_K3::watchdog_pat();
+    // The main and the timer thread both get here.
+    chSysLock();
+    const uint32_t now = AP_HAL::millis();
+    if (_last_watchdog_pat_ms != 0) {
+        _max_watchdog_gap_ms = MAX(_max_watchdog_gap_ms, now - _last_watchdog_pat_ms);
+    }
+    _last_watchdog_pat_ms = now;
+    chSysUnlock();
+}
+
+uint32_t Scheduler::take_max_watchdog_gap_ms()
+{
+    chSysLock();
+    const uint32_t gap = _max_watchdog_gap_ms;
+    _max_watchdog_gap_ms = 0;
+    chSysUnlock();
+    return gap;
 }
 
 /*

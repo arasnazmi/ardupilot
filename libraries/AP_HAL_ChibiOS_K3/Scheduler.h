@@ -37,9 +37,17 @@ public:
     bool is_system_initialized() override;
     void reboot(bool hold_in_bootloader = false) override;
     bool in_main_thread() const override;
+    void expect_delay_ms(uint32_t ms) override;
+    bool in_expected_delay() const override;
     bool thread_create(AP_HAL::MemberProc proc, const char *name,
                        uint32_t stack_size, priority_base base,
                        int8_t priority) override;
+
+    // Services the watchdog (a no-op until it is armed) and keeps the time
+    // between services, armed or not.
+    void watchdog_pat();
+    // Longest time between two services since the last call.
+    uint32_t take_max_watchdog_gap_ms();
 
 private:
     // Matches AP_HAL_ChibiOS. Nothing on this board comes close to either
@@ -61,6 +69,13 @@ private:
     bool _in_io_proc;
 
     AP_HAL::Proc _failsafe;
+
+    uint32_t _expect_delay_start;
+    uint32_t _expect_delay_length;
+    uint32_t _expect_delay_nesting;
+
+    uint32_t _last_watchdog_pat_ms;
+    uint32_t _max_watchdog_gap_ms;
 
     static void _thread_trampoline(void *ctx);
     static void _timer_thread(void *arg);

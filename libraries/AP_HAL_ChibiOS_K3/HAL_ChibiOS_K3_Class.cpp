@@ -29,6 +29,7 @@
 #include "AnalogIn.h"
 #include "GPIO.h"
 #include "Storage.h"
+#include "Watchdog.h"
 #include "bench_passthrough.h"
 #include "bench_imu.h"
 #include <AP_RCProtocol/AP_RCProtocol.h>   // AP::RC(), for the rc health line
@@ -38,6 +39,7 @@
 #include <AP_AHRS/AP_AHRS.h>               // AP::ahrs(), attitude for the ctl trace line
 #include <SRV_Channel/SRV_Channel.h>       // SRV_Channels::get_emergency_stop()
 #include <AP_Notify/AP_Notify.h>           // AP_Notify::flags.flight_mode
+#include <AP_BoardConfig/AP_BoardConfig.h>
 #include "k3_xhal.h"   // k3_uart1(): MAIN_UART1 behind XHAL's buffered SIO
 #include "hwdef/boot/trace.h"  // RemoteProc trace buffer (readable without UART)
 #include "hwdef/boot/ipc_ring.h"  // MAVLink transport to Linux (DR-016)
@@ -130,9 +132,9 @@ HAL_ChibiOS_K3::HAL_ChibiOS_K3() :
 
   SAFETY, AND THE ORDERING IS NOT NEGOTIABLE: park the outputs first, ack
   second. A stopped R5F leaves the PWM peripherals emitting their last
-  commanded pulse width indefinitely (Safety and Failsafes 3.1), and there is
-  no watchdog -- M9 is open and the device tree exposes no watchdog device at
-  all -- so nothing downstream will catch it.
+  commanded pulse width indefinitely (Safety and Failsafes 3.1). The watchdog
+  is no substitute: it is off unless BRD_OPTIONS asks for it, and on this
+  board its expiry resets nothing (see Watchdog.h).
 
   Today the kernel's reset assert fails (Q-06) and the core keeps running, so
   parking is what actually happens rather than a race against reset. Keep it
@@ -214,6 +216,14 @@ void HAL_ChibiOS_K3::run(int argc, char* const argv[], Callbacks* callbacks) con
     /* Initialise drivers in a sane order. Scheduler first. */
     scheduler->init();               // halInit() + chSysInit()
     trace_printf("AP-K3: scheduler->init done\n");
+
+    /* Once armed the watchdog runs until a reset, and remoteproc can start
+       this firmware without one. The timer thread services it until setup()
+       has returned. */
+    if (ChibiOS_K3::watchdog_resume()) {
+        trace_printf("AP-K3: watchdog left running by the previous firmware, "
+                     "serviced from boot\n");
+    }
 
     /* serial0 is the MAVLink port and is backed by the shared-memory rings to
        Linux (DR-016), not by a UART. Established here, before anything can
@@ -323,15 +333,6 @@ void HAL_ChibiOS_K3::run(int argc, char* const argv[], Callbacks* callbacks) con
        holds the controller. */
     spiDeviceManager.baro_ident();
 
-    /*
-      M9 (watchdog): not started. XHAL's RTIv1 WDG driver measures RTICLK and
-      arms the windowed watchdog in one drvStart(), and arming is a decision
-      for whoever owns the board's recovery story: a reset loop on a board
-      whose only recovery is a physical power cycle (Q-39) is the failure the
-      legacy measure-only step existed to avoid. HAL_USE_WDG is FALSE in
-      hwdef/cfg/xhalconf.h until that is decided.
-    */
-
     /* Looks for an ADS1115 on the header I2C bus. After the bus wait, which
        also covers the I2C bus (r5f-spi-release.service unbinds it first),
        and before setup(), where AP_BattMonitor takes its pins. */
@@ -340,6 +341,25 @@ void HAL_ChibiOS_K3::run(int argc, char* const argv[], Callbacks* callbacks) con
     trace_printf("AP-K3: entering vehicle setup()\n");
     callbacks->setup();
     trace_printf("AP-K3: setup() returned\n");
+
+    /* As stock AP_HAL_ChibiOS: the watchdog is armed after setup() when
+       BRD_OPTIONS bit 0 asks for it (off by default on this board), and from
+       then on the main loop services it once per iteration, the timer thread
+       during an expect_delay_ms() window. On this board an expiry resets
+       nothing and is only recorded: see Watchdog.h. */
+    if (AP_BoardConfig::watchdog_enabled()) {
+        const bool ok = ChibiOS_K3::watchdog_start(ChibiOS_K3::WATCHDOG_MAX_TIMEOUT_MS);
+        trace_printf("AP-K3: watchdog %s, %ums, WDSTATUS 0x%x\n",
+                     ok ? "armed" : "start FAILED",
+                     ChibiOS_K3::WATCHDOG_MAX_TIMEOUT_MS,
+                     ChibiOS_K3::watchdog_status());
+    } else if (ChibiOS_K3::watchdog_running()) {
+        trace_printf("AP-K3: watchdog off in BRD_OPTIONS but left running, "
+                     "still serviced\n");
+    }
+    schedulerInstance.watchdog_pat();
+    // Gaps inside setup() are not the main loop's.
+    (void)schedulerInstance.take_max_watchdog_gap_ms();
 
     scheduler->set_system_initialized();
 
@@ -635,12 +655,24 @@ void HAL_ChibiOS_K3::run(int argc, char* const argv[], Callbacks* callbacks) con
                reprogrammed behind this firmware's back and restored it. A
                count that settles after boot is the Linux sysfs setup racing
                us; one that keeps climbing is a live second writer. */
-            trace_printf("AP-K3: alive t=%ums loops=%u pwmblk=%u pwmre=%u stackhw=%u/%u\n",
+            /* wd= 1 if the watchdog is running. wdgap= longest time without
+               a watchdog service in this window / since setup(), in ms,
+               measured whether or not it is running: it expires once that
+               passes the timeout of the "watchdog armed" line. */
+            static uint32_t wd_gap_max_ms;
+            const uint32_t wd_gap_ms = schedulerInstance.take_max_watchdog_gap_ms();
+            wd_gap_max_ms = MAX(wd_gap_max_ms, wd_gap_ms);
+            trace_printf("AP-K3: alive t=%ums loops=%u pwmblk=%u pwmre=%u stackhw=%u/%u "
+                         "wd=%u wdgap=%u/%u\n",
                          now_ms, loops,
                          rcoutDriver.foreign_writes_blocked(),
                          rcoutDriver.reasserts(),
-                         stack_paint_highwater(), stack_paint_total());
+                         stack_paint_highwater(), stack_paint_total(),
+                         (uint32_t)ChibiOS_K3::watchdog_running(),
+                         wd_gap_ms, wd_gap_max_ms);
         }
+
+        schedulerInstance.watchdog_pat();
     }
 }
 
