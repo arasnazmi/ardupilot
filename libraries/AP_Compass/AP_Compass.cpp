@@ -32,7 +32,6 @@
 #include "AP_Compass_LIS3MDL.h"
 #include "AP_Compass_AK09916.h"
 #include "AP_Compass_AK09940A.h"
-#include "AP_Compass_AK09916_K3.h"
 #include "AP_Compass_QMC5883L.h"
 #if AP_COMPASS_DRONECAN_ENABLED
 #include "AP_Compass_DroneCAN.h"
@@ -1373,22 +1372,6 @@ void Compass::_detect_backends(void)
     }
 #endif
 
-#if AP_COMPASS_AK09916_K3_ENABLED
-    /*
-      Onboard AK09916, behind the ICM-20948's auxiliary I2C master. Probed
-      directly rather than through a board-type table for the same reason as
-      the INS and barometer on this HAL: there is exactly one board, and
-      inventing a table for a single entry would be worse.
-
-      ROTATION_ROLL_180, deliberately NOT the ICM's own
-      ROTATION_ROLL_180_YAW_90 -- the magnetometer is a separate die mounted
-      differently inside the package. UNVERIFIED against hardware; it comes
-      from the vault and cannot be checked without a known heading reference.
-    */
-    add_backend(DRIVER_AK09916, AP_Compass_AK09916_K3::probe(ROTATION_ROLL_180));
-    RETURN_IF_NO_SPACE;
-#endif
-
 #if AP_COMPASS_DRONECAN_ENABLED
     // probe DroneCAN before I2C and SPI so that DroneCAN compasses
     // default to first in the list for a new board
@@ -1401,6 +1384,19 @@ void Compass::_detect_backends(void)
     _probe_external_i2c_compasses();
     RETURN_IF_NO_SPACE;
 #endif  // AP_COMPASS_PROBING_ENABLED
+
+#if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS_K3 && HAL_GEMSTONE_INS_ICM20948 && AP_COMPASS_AK09916_ENABLED && AP_COMPASS_ICM20948_ENABLED
+    /*
+      Onboard AK09916 of the Gemstone O1 R5F, behind the ICM-20948's auxiliary
+      I2C master. Probed directly rather than through a board-type table for
+      the same reason as the INS on this HAL: there is exactly one board.
+      Same probe and rotation as the ArduPilot Linux hwdef for this board,
+      and after the external bus, as there, so that an external compass is
+      the first one found.
+    */
+    add_backend(DRIVER_AK09916, AP_Compass_AK09916::probe_ICM20948(0, ROTATION_ROLL_180));
+    RETURN_IF_NO_SPACE;
+#endif
 
 #if AP_COMPASS_MSP_ENABLED
     for (uint8_t i=0; i<8; i++) {
