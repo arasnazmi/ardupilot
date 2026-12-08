@@ -15,19 +15,23 @@ extern const AP_HAL::HAL& hal;
   Device table. The name is what a driver passes to hal.spi->get_device().
 
   DR-013 held both devices at 250 kHz: with the legacy ChibiOS port, 1 MHz
-  corrupted multi-byte transactions. With XHAL MCSPIv1 the bank-2 burst test
+  corrupted multi-byte transactions (Q-35, a stale RX word shifting every
+  later byte; XHAL MCSPIv1 drains it). With XHAL the bank-2 burst test
   (2026-12-04, ICM-20948 on CS3, bursts of 1..22 bytes, 250 kHz to 7 MHz,
-  interrupt and polled) found no bad byte in 28800 bursts, so the IMU's high
-  speed is raised to 4 MHz, below the part's 7 MHz limit. A 14-byte burst is
-  ~40us there against ~500us at 250 kHz. Not yet covered by that test: bursts
-  longer than 22 bytes (a FIFO read is up to 8 x 14 bytes), a controller
-  stop/start between transfers, and the barometer on the same bus, which stays
-  at 1 MHz since its reads are short. speed_low_hz is only used for register
-  configuration at start-up.
+  interrupt and polled) found no bad byte in 28800 bursts, and a FIFO
+  known-answer test (2026-12-07, 3120 bursts of 1..128 bytes at 4 MHz, half
+  of them with a barometer transfer in between) found none either. Reading
+  14 bytes takes 40us, 112 bytes (a full FIFO read) 310us.
+
+  The IMU runs at 4 MHz at both speeds, as on the Linux hwdef for this board:
+  the ICM-20948 allows 7 MHz for every register, and Invensensev2 switches to
+  the low speed for one register check on every FIFO poll, which with two
+  different speeds would reprogram the controller twice per poll. The
+  barometer's reads are short, so it stays at 1 MHz.
 */
 static const SPIDeviceDesc device_table[] = {
     // name        cs  mode  low       high
-    { "icm20948",   3,   3,  1000000,  4000000 },  // onboard IMU
+    { "icm20948",   3,   3,  4000000,  4000000 },  // onboard IMU
     { "lps22df",    1,   3,  1000000,  1000000 },  // onboard barometer (Q-05:
     // ST LPS22DF, not the BMP390
     // the device tree names)
@@ -39,33 +43,26 @@ static const uint8_t NUM_DEVICES = ARRAY_SIZE(device_table);
 static SPIBus spi_bus;
 
 /*
-  Bus-thread tick. CH_CFG_ST_FREQUENCY is 1000 with CH_CFG_ST_TIMEDELTA 0
-  (periodic systick), so 1ms is the finest sleep this kernel can express and
-  therefore the ceiling on callback rate as well as the jitter floor. A 1 kHz
-  gyro callback lands at 1 kHz +/-1ms of phase noise, which the INS backends
-  tolerate (they timestamp from their own FIFO), but it is the reason this
-  cannot go faster without moving to tickless mode.
-*/
-static const uint32_t BUS_TICK_US = 1000;
-
-/*
   Priority offset for the bus thread, passed to Scheduler::thread_create()
   which computes NORMALPRIO + priority and ignores the base (see Scheduler.cpp).
 
-  Deliberately BELOW the main thread, which init() boosts to NORMALPRIO+10.
-  Stock AP_HAL_ChibiOS runs device bus threads above the main loop, and that is
-  the right answer once transfers are fast -- but at 250 kHz a 1 kHz callback
-  is ~45% CPU of busy-polled SPI, and above main that starves the flight loop
-  outright. This ordering makes a slow bus degrade sampling rate instead of
-  degrading control. Raise it together with the bus speed, not before, and
-  re-read the log_io starvation note in Scheduler.cpp first.
+  Above the main thread (NORMALPRIO+10), level with the timer thread, as stock
+  AP_HAL_ChibiOS runs its bus threads: sensors are sampled on time however
+  long a main loop iteration takes, and the IMU FIFO cannot overflow while the
+  main loop is busy. It was below main while the bus ran at 250 kHz, where a
+  1 kHz gyro callback cost ~45% of the core; at 4 MHz the IMU's FIFO poll
+  (FIFO count plus two to three 14-byte samples) is ~0.1 ms every 2 ms.
 */
-static const int8_t BUS_THREAD_PRIORITY = 5;
-static const uint32_t BUS_THREAD_STACK = 2048;
+static const int8_t BUS_THREAD_PRIORITY = 11;
 
 /*===========================================================================*/
 /* SPIBus                                                                    */
 /*===========================================================================*/
+
+SPIBus::SPIBus() :
+    DeviceBus("spi_bus", AP_HAL::Scheduler::PRIORITY_SPI, BUS_THREAD_PRIORITY)
+{
+}
 
 bool SPIBus::apply_config(const SPIDeviceDesc &desc, uint32_t speed_hz)
 {
@@ -168,93 +165,6 @@ bool SPIBus::transfer_fullduplex(const uint8_t *send, uint8_t *recv,
     }
     k3_spi0_unselect();
     return ok;
-}
-
-bool SPIBus::start_thread()
-{
-    if (_thread_started) {
-        return true;
-    }
-    if (!hal.scheduler->thread_create(
-            FUNCTOR_BIND_MEMBER(&SPIBus::thread_loop, void),
-            "spi_bus", BUS_THREAD_STACK,
-            AP_HAL::Scheduler::PRIORITY_SPI, BUS_THREAD_PRIORITY)) {
-        trace_printf("spi: bus thread create FAILED, periodic callbacks dead\n");
-        return false;
-    }
-    _thread_started = true;
-    trace_printf("spi: bus thread started (tick=%uus prio=+%u)\n",
-                 BUS_TICK_US, (uint32_t)BUS_THREAD_PRIORITY);
-    return true;
-}
-
-void SPIBus::thread_loop()
-{
-    while (true) {
-        const uint32_t now_us = AP_HAL::micros();
-
-        for (uint8_t i = 0; i < _num_cb; i++) {
-            Callback &c = _cb[i];
-            if (!c.active) {
-                continue;
-            }
-            // Signed compare so this stays correct across micros() wrapping.
-            if ((int32_t)(now_us - c.next_usec) < 0) {
-                continue;
-            }
-            /*
-              Schedule from now rather than next_usec += period: if a callback
-              overruns its period, accumulating the deficit would make it run back-to-back
-              forever and monopolise the bus lock.
-            */
-            c.next_usec = now_us + c.period_usec;
-            {
-                WITH_SEMAPHORE(semaphore);
-                c.cb();
-            }
-        }
-
-        hal.scheduler->delay_microseconds(BUS_TICK_US);
-    }
-}
-
-AP_HAL::Device::PeriodicHandle SPIBus::register_periodic_callback(
-    uint32_t period_usec, AP_HAL::Device::PeriodicCb cb)
-{
-    if (_num_cb >= MAX_CALLBACKS) {
-        trace_printf("spi: periodic callback table full (%u), request ignored\n",
-                     (uint32_t)MAX_CALLBACKS);
-        return nullptr;
-    }
-    if (!start_thread()) {
-        return nullptr;
-    }
-
-    Callback &c = _cb[_num_cb];
-    c.cb = cb;
-    c.period_usec = period_usec;
-    c.next_usec = AP_HAL::micros() + period_usec;
-    c.active = true;
-    _num_cb++;
-
-    if (period_usec < BUS_TICK_US) {
-        trace_printf("spi: callback asked for %uus, bus tick is %uus -- rate "
-                     "capped by CH_CFG_ST_FREQUENCY\n",
-                     period_usec, BUS_TICK_US);
-    }
-    return (AP_HAL::Device::PeriodicHandle)&c;
-}
-
-bool SPIBus::adjust_periodic_callback(AP_HAL::Device::PeriodicHandle h,
-                                      uint32_t period_usec)
-{
-    for (uint8_t i = 0; i < _num_cb; i++) {
-        if ((AP_HAL::Device::PeriodicHandle)&_cb[i] == h) {
-            _cb[i].period_usec = period_usec;
-            return true;
-        }
-    }
-    return false;
 }
 
 /*===========================================================================*/

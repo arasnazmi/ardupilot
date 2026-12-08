@@ -12,9 +12,13 @@
   stuck bit in every later 250 kHz read, so it corrupts what it measures. This
   switch changes no speed and writes no configuration.
   REMOVE-AFTER: Q-35 closed.
+
+  Off: Q-35 is closed (a stale RX word, drained by XHAL MCSPIv1), and with
+  Invensensev2 owning CS3 the sweep is wrong anyway -- it reads register 0x00
+  as bank 0's WHO_AM_I while the driver may have left bank 2 selected.
 */
 #ifndef IMU_BUS_DIAG_LENSWEEP
-#define IMU_BUS_DIAG_LENSWEEP 1
+#define IMU_BUS_DIAG_LENSWEEP 0
 #endif
 
 namespace ChibiOS_K3

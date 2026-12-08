@@ -3,7 +3,7 @@
 #include <AP_HAL/AP_HAL.h>
 #include <AP_HAL/SPIDevice.h>
 #include "AP_HAL_ChibiOS_K3_Namespace.h"
-#include "Semaphores.h"
+#include "DeviceBus.h"
 
 /*
   AP_HAL SPI layer for the AM67/J722S K3 backend, over MCU_MCSPI0 (SPID1).
@@ -38,10 +38,10 @@ struct ChibiOS_K3::SPIDeviceDesc {
     uint32_t speed_high_hz;
 };
 
-class ChibiOS_K3::SPIBus
+class ChibiOS_K3::SPIBus : public ChibiOS_K3::DeviceBus
 {
 public:
-    ChibiOS_K3::Semaphore semaphore;
+    SPIBus();
 
     // Applies desc/speed to the controller if it differs from what is already
     // programmed. Caller must hold `semaphore`.
@@ -53,33 +53,7 @@ public:
                   uint8_t *recv, uint32_t recv_len);
     bool transfer_fullduplex(const uint8_t *send, uint8_t *recv, uint32_t len);
 
-    AP_HAL::Device::PeriodicHandle register_periodic_callback(
-        uint32_t period_usec, AP_HAL::Device::PeriodicCb cb);
-    bool adjust_periodic_callback(AP_HAL::Device::PeriodicHandle h,
-                                  uint32_t period_usec);
-
 private:
-    void thread_loop();
-    bool start_thread();
-
-    struct Callback {
-        AP_HAL::Device::PeriodicCb cb;
-        uint32_t period_usec;
-        uint32_t next_usec;
-        bool     active;
-    };
-
-    /*
-      Four is enough for every device this board can populate (IMU, baro, and
-      two spare) and keeps the table a fixed cost. Registration happens during
-      driver start-up, never in steady state.
-    */
-    static const uint8_t MAX_CALLBACKS = 4;
-
-    Callback _cb[MAX_CALLBACKS] = {};
-    uint8_t  _num_cb = 0;
-    bool     _thread_started = false;
-
     // Cached controller state, so back-to-back transfers on the same device
     // do not re-run spiStart(). 0xFF/0 mean "nothing applied yet".
     uint8_t  _cur_cs = 0xFF;

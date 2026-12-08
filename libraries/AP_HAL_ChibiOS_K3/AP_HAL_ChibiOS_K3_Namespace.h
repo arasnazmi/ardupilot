@@ -25,6 +25,7 @@ class UARTDriver;
 class IPCUARTDriver;
 class RCOutput;
 class RCInput;
+class DeviceBus;
 struct SPIDeviceDesc;
 class SPIBus;
 class SPIDevice;
