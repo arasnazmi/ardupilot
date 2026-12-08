@@ -30,5 +30,10 @@ struct SPIDeviceDesc;
 class SPIBus;
 class SPIDevice;
 class SPIDeviceManager;
+class I2CBus;
+class I2CDevice;
+class I2CDeviceManager;
+class AnalogIn;
+class AnalogSource;
 class Storage;
 }

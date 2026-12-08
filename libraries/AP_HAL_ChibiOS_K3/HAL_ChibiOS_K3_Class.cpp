@@ -25,6 +25,8 @@
 #include "RCOutput.h"
 #include "RCInput.h"
 #include "SPIDevice.h"
+#include "I2CDevice.h"
+#include "AnalogIn.h"
 #include "Storage.h"
 #include "bench_passthrough.h"
 #include "bench_imu.h"
@@ -78,10 +80,10 @@ static Empty::UARTDriver serial6Driver;
 static Empty::UARTDriver serial7Driver;
 static Empty::UARTDriver serial8Driver;
 static Empty::UARTDriver serial9Driver;
-static Empty::I2CDeviceManager i2cDeviceManager;
+static ChibiOS_K3::I2CDeviceManager i2cDeviceManager;   // MCU_I2C0, header pins 3/5
 static ChibiOS_K3::SPIDeviceManager spiDeviceManager;
 static Empty::WSPIDeviceManager wspiDeviceManager;
-static Empty::AnalogIn analogIn;
+static ChibiOS_K3::AnalogIn analogIn;   // ADS1115 on the header I2C bus, if fitted
 /* M4: real persistent storage over the shared-memory window (Storage.cpp).
    Empty::Storage read back zeros and discarded every write, so parameters
    appeared to save and silently did not. */
@@ -328,6 +330,11 @@ void HAL_ChibiOS_K3::run(int argc, char* const argv[], Callbacks* callbacks) con
       legacy measure-only step existed to avoid. HAL_USE_WDG is FALSE in
       hwdef/cfg/xhalconf.h until that is decided.
     */
+
+    /* Looks for an ADS1115 on the header I2C bus. After the bus wait, which
+       also covers the I2C bus (r5f-spi-release.service unbinds it first),
+       and before setup(), where AP_BattMonitor takes its pins. */
+    analogin->init();
 
     trace_printf("AP-K3: entering vehicle setup()\n");
     callbacks->setup();

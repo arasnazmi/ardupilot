@@ -92,6 +92,88 @@ uint32_t k3_spi0_reg(k3_spi_reg_t reg, unsigned channel)
 }
 
 /*===========================================================================*/
+/* I2C                                                                       */
+/*===========================================================================*/
+
+/* The driver keeps a pointer to its configuration. */
+static I2CConfig i2c0_cfg;
+static bool i2c0_pads_done;
+
+bool k3_i2c0_start(uint32_t frequency_hz)
+{
+    i2c0_cfg.frequency = frequency_hz;
+
+    if (drvGetStateX(&I2CD1) == HAL_DRV_STATE_READY) {
+        return drvSetCfgX(&I2CD1, &i2c0_cfg) == HAL_RET_SUCCESS;
+    }
+    if (drvGetStateX(&I2CD1) == I2C_LOCKED) {
+        drvStop(&I2CD1);
+    }
+
+    /* The driver does not touch the pads. */
+    if (!i2c0_pads_done) {
+        board_i2c0_pinmux();
+        i2c0_pads_done = true;
+    }
+
+    return (drvStart(&I2CD1, &i2c0_cfg) == HAL_RET_SUCCESS) && I2CD1.ready;
+}
+
+bool k3_i2c0_is_started(void)
+{
+    return drvGetStateX(&I2CD1) == HAL_DRV_STATE_READY;
+}
+
+uint32_t k3_i2c0_init_error(void)
+{
+    return I2CD1.init_error;
+}
+
+k3_i2c_result_t k3_i2c0_transfer(uint8_t addr,
+                                 const uint8_t *send, size_t send_len,
+                                 uint8_t *recv, size_t recv_len,
+                                 uint32_t timeout_ms)
+{
+    if ((send_len == 0U && recv_len == 0U) || addr == 0U) {
+        return K3_I2C_FAILED;
+    }
+
+    /* A timed out transfer leaves the driver locked; a stop and start
+       resets the controller and releases the bus with a STOP. */
+    if (drvGetStateX(&I2CD1) == I2C_LOCKED) {
+        drvStop(&I2CD1);
+        if (drvStart(&I2CD1, &i2c0_cfg) != HAL_RET_SUCCESS || !I2CD1.ready) {
+            return K3_I2C_FAILED;
+        }
+    }
+    if (drvGetStateX(&I2CD1) != HAL_DRV_STATE_READY) {
+        return K3_I2C_FAILED;
+    }
+
+    /* +1: the first tick can be a fraction of a millisecond. */
+    const sysinterval_t timeout = TIME_MS2I(timeout_ms) + 1U;
+    msg_t msg;
+    if (send_len > 0U) {
+        msg = i2cMasterTransmitTimeout(&I2CD1, addr, send, send_len,
+                                       recv, recv_len, timeout);
+    } else {
+        msg = i2cMasterReceiveTimeout(&I2CD1, addr, recv, recv_len, timeout);
+    }
+
+    switch (msg) {
+    case MSG_OK:
+        return K3_I2C_OK;
+    case MSG_TIMEOUT:
+        return K3_I2C_TIMEOUT;
+    case MSG_RESET:
+        return (i2cGetErrorsX(&I2CD1) & I2C_ACK_FAILURE) ? K3_I2C_NACK : K3_I2C_FAILED;
+    default:
+        /* HAL_RET_HW_BUSY: the bus was not free, the transfer never started. */
+        return K3_I2C_FAILED;
+    }
+}
+
+/*===========================================================================*/
 /* UART                                                                      */
 /*===========================================================================*/
 

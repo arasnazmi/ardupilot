@@ -56,6 +56,36 @@ typedef enum {
 uint32_t k3_spi0_reg(k3_spi_reg_t reg, unsigned channel);
 
 /*
+  MCU_I2C0 (I2CD1), 40-pin header pins 3 (SDA) and 5 (SCL), interrupt driven.
+
+  k3_i2c0_start() starts the driver at frequency_hz, or reprograms the SCL
+  timing if it is already running. The first start also muxes the two pads,
+  with the internal pull-ups on. Returns false if the controller did not come
+  out of reset (Linux still has omap_i2c bound to 4900000.i2c, or the module
+  clock is off), if a slave holds the bus, or if the rate is unreachable;
+  k3_i2c0_init_error() then gives the reason, one of the driver's I2C_INIT_*.
+
+  k3_i2c0_transfer() writes send_len bytes, then reads recv_len bytes after a
+  repeated START, one STOP at the end; either length may be zero, not both.
+  A transfer that times out leaves the controller locked: it is restarted
+  before the next one. Callers serialise through the bus semaphore.
+*/
+typedef enum {
+    K3_I2C_OK,
+    K3_I2C_NACK,        /* no device at the address, or it refused a byte */
+    K3_I2C_TIMEOUT,
+    K3_I2C_FAILED,      /* bus error, lost arbitration, controller down */
+} k3_i2c_result_t;
+
+bool k3_i2c0_start(uint32_t frequency_hz);
+bool k3_i2c0_is_started(void);
+uint32_t k3_i2c0_init_error(void);
+k3_i2c_result_t k3_i2c0_transfer(uint8_t addr,
+                                 const uint8_t *send, size_t send_len,
+                                 uint8_t *recv, size_t recv_len,
+                                 uint32_t timeout_ms);
+
+/*
   MAIN_UART1 (SIOD1) behind XHAL's buffered SIO: interrupt-fed input and
   output queues in front of the UART FIFO, what the legacy SerialDriver was.
   The buffers are the caller's and must outlive the port. 8N1.
