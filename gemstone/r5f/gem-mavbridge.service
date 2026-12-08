@@ -1,0 +1,20 @@
+[Unit]
+Description=MAVLink bridge between the ArduPilot firmware on the MCU R5F and the ground station
+Documentation=https://docs.t3gemstone.org
+After=network.target
+
+[Service]
+Type=simple
+# serial0 of the firmware is a ring in shared memory; this carries it to and
+# from UDP, and writes the flight log it streams. Waits for the firmware, and
+# attaches again when it restarts. Restart is only for crashes.
+EnvironmentFile=-/etc/default/gem-mavbridge
+# /var/log/ardupilot, where the flight logs go (GEM_MAVBRIDGE_LOG_DIR)
+LogsDirectory=ardupilot
+ExecStart=/usr/bin/python3 -I /usr/lib/t3-gem-ardupilot-r5f/gem_mavbridge.py
+Restart=always
+RestartSec=2
+User=root
+
+[Install]
+WantedBy=multi-user.target

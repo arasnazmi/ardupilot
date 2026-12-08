@@ -8,6 +8,7 @@ PKG=t3-gem-ardupilot-r5f
 UENV_FILE=$DPKG_ROOT/boot/uEnv.txt
 FW_LINK=/lib/firmware/j722s-mcu-r5f0_0-fw
 STATE_DIR=$DPKG_ROOT/var/lib/gem-storaged
+LOG_DIR=$DPKG_ROOT/var/log/ardupilot
 OVERLAYS="k3-am67a-t3-gem-o1-pwm-epwm0-gpio5-gpio14.dtbo k3-am67a-t3-gem-o1-pwm-epwm1-gpio6-gpio13.dtbo"
 
 # Drop the motor overlays from every overlays= line, together with any entry
@@ -77,8 +78,9 @@ case "$1" in
         echo "Reboot to boot the stock firmware on the MCU R5F."
         ;;
     purge)
-        # The parameters and calibration the firmware saved.
-        rm -rf "$STATE_DIR"
+        # The parameters and calibration the firmware saved, and its flight
+        # logs.
+        rm -rf "$STATE_DIR" "$LOG_DIR"
         ;;
     abort-install)
         restore_firmware

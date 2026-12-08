@@ -7,7 +7,7 @@ set -e
 PKG=t3-gem-ardupilot-r5f
 BOOT_DIR=$DPKG_ROOT/boot
 UENV_FILE=$BOOT_DIR/uEnv.txt
-UNITS="r5f-spi-release.service r5f-pwm-clocks.service gem-storaged.service"
+UNITS="r5f-spi-release.service r5f-pwm-clocks.service gem-storaged.service gem-mavbridge.service"
 STORAGE=$DPKG_ROOT/var/lib/gem-storaged/gem_storage.bin
 # Where the setups this package replaces kept the parameters.
 OLD_STORAGE=$DPKG_ROOT/home/gemstone/gem_storage.bin
@@ -121,10 +121,11 @@ done
 systemctl ${DPKG_ROOT:+--root="$DPKG_ROOT"} enable --quiet $UNITS
 if [ -z "$DPKG_ROOT" ] && [ -d /run/systemd/system ]; then
     systemctl daemon-reload
-    # On an upgrade, pick up the new daemon. A running firmware is not
-    # disturbed: the daemon adopts its parameters once it sees it alive.
+    # On an upgrade, pick up the new daemons. A running firmware is not
+    # disturbed: gem-storaged adopts its parameters once it sees it alive,
+    # and a ground station loses the link for about a second.
     if [ -n "$2" ]; then
-        systemctl try-restart gem-storaged.service
+        systemctl try-restart gem-storaged.service gem-mavbridge.service
     fi
 fi
 

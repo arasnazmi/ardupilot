@@ -1,0 +1,24 @@
+# gem-mavbridge: the MAVLink link between the ArduPilot firmware on the MCU
+# R5F and the ground station. Apply changes with
+#   sudo systemctl restart gem-mavbridge
+
+# Where MAVLink goes until a ground station answers, as host:port. The
+# default is broadcast on the USB-C network, where QGroundControl listens.
+# For a ground station on Wi-Fi, give its address or the broadcast address of
+# the Wi-Fi network, or let the ground station connect to GEM_MAVBRIDGE_PORT.
+GEM_MAVBRIDGE_DEST=192.168.7.255:14550
+
+# UDP port of the board ground stations can send to. MAVLink then goes to
+# whoever sent last, until it has been silent for 10 s.
+GEM_MAVBRIDGE_PORT=14555
+
+# Where the flight logs go: 00000001.BIN, 00000002.BIN, ..., one per boot of
+# the firmware. Empty: no flight log here, and the log stream passes through
+# to the ground station (set LOG_BACKEND_TYPE=0 then, or the firmware reports
+# "PreArm: Logging failed").
+GEM_MAVBRIDGE_LOG_DIR=/var/log/ardupilot
+
+# Free space to keep on that filesystem, in MiB. A new log first removes the
+# oldest ones if needed; a log stops when free space falls below a quarter
+# of this.
+GEM_MAVBRIDGE_LOG_MIN_FREE_MB=500

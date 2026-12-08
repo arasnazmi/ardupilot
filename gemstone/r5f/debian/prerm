@@ -4,15 +4,16 @@
 
 set -e
 
-UNITS="r5f-spi-release.service r5f-pwm-clocks.service gem-storaged.service"
+UNITS="r5f-spi-release.service r5f-pwm-clocks.service gem-storaged.service gem-mavbridge.service"
 
-# An upgrade keeps the services running; postinst restarts gem-storaged.
+# An upgrade keeps the services running; postinst restarts the daemons.
 case "$1" in
     remove|deconfigure)
         if [ -z "$DPKG_ROOT" ] && [ -d /run/systemd/system ]; then
             # The firmware keeps running until the next reboot, but from
-            # here on its parameter changes are not saved.
-            systemctl stop gem-storaged.service 2>/dev/null || true
+            # here on its parameter changes are not saved and no ground
+            # station reaches it.
+            systemctl stop gem-storaged.service gem-mavbridge.service 2>/dev/null || true
         fi
         systemctl ${DPKG_ROOT:+--root="$DPKG_ROOT"} disable --quiet $UNITS
         ;;
