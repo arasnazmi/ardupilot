@@ -79,6 +79,18 @@
 #define AP_COMPASS_PROBING_ENABLED 1
 #endif
 
+/*
+  The green and red user LEDs, and a buzzer on header GPIO26 (pin 37), as the
+  Linux hwdef for this board has them. Pin numbers are ChibiOS_K3::GPIO's.
+*/
+#define AP_NOTIFY_GPIO_LED_2_ENABLED 1
+#define DEFAULT_NTF_LED_TYPES (Notify_LED_Board)
+#define HAL_GPIO_A_LED_PIN 0
+#define HAL_GPIO_B_LED_PIN 1
+#define HAL_GPIO_LED_ON 1
+#define AP_NOTIFY_BUZZER_ENABLED 1
+#define HAL_BUZZER_PIN 26
+
 #define HAL_HAVE_BOARD_VOLTAGE 0
 #define HAL_HAVE_SERVO_VOLTAGE 0
 #define HAL_HAVE_SAFETY_SWITCH 0
