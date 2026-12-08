@@ -1545,13 +1545,16 @@ class GemstoneO1R5F(Board):
             # Remove once the real onboard ICM-20948 backend is integrated;
             # see /home/emirhan/Documents/gemstone/examples/imu.
             HAL_GEMSTONE_ALLOW_INIT_NO_INS = 1,
-            # Probe the onboard ICM-20948 (MCU_MCSPI0 CS3) via
-            # AP_InertialSensor_ICM20948_K3, a bench backend that samples one
-            # register at a time. The stock Invensensev2 driver is NOT usable
-            # here: it reads the FIFO in blocks, and block reads on this bus
-            # silently corrupt one bit per transaction (Q-35, measured
-            # 2026-07-31). GemstoneO1R5F-only, like the define above.
+            # Probe the onboard ICM-20948 (MCU_MCSPI0 CS3) with the stock
+            # Invensensev2 driver, and its AK09916 through the ICM's auxiliary
+            # bus, as the ArduPilot Linux hwdef for this board does.
+            # GemstoneO1R5F-only, like the define above.
             HAL_GEMSTONE_INS_ICM20948 = 1,
+            # INS_FAST_SAMPLE default. Fast sampling reads the ICM-20948 FIFO
+            # at 9 kHz, ~126 bytes/ms, and every SPI byte here is a polled
+            # exchange: about a third of the core. Without it the FIFO runs at
+            # 1125 Hz behind the part's 188 Hz gyro and 265 Hz accel DLPF.
+            HAL_DEFAULT_INS_FAST_SAMPLE = 0,
             # How long setup() waits for Linux to unbind omap2_mcspi before
             # giving up and booting without an INS. remoteproc starts this
             # core during the kernel's own boot, so on a cold power cycle the
