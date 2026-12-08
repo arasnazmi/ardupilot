@@ -35,6 +35,13 @@ public:
     bool tx_pending() override;
     uint32_t txspace() override;
 
+    // No baud rate, and txspace() is exact: a write is never lost on the way
+    // to gem-mavbridge. GCS_MAVLink paces the parameter download and MAVFTP
+    // by these; the AP_HAL defaults (57600 baud, no flow control) made a full
+    // parameter download take ~32 s. The figure is the ChibiOS HAL's for USB.
+    uint32_t bw_in_bytes_per_second() const override { return 200*1024; }
+    enum flow_control get_flow_control(void) override { return FLOW_CONTROL_ENABLE; }
+
 protected:
     void _begin(uint32_t baud, uint16_t rxSpace, uint16_t txSpace) override;
     size_t _write(const uint8_t *buffer, size_t size) override;
