@@ -201,6 +201,12 @@ bool AP_Baro_LPS2XH::_init()
     }
 
     if (_lps2xh_type == BARO_LPS22DF) {
+        // reload the trimming values first: the software reset keeps
+        // them, and a reboot of the host does not power-cycle the sensor,
+        // so values corrupted by an earlier i2c/i3c decode of shared-bus
+        // traffic would stay (seen on t3-gem-o1 as a constant 2048 hPa)
+        _dev->write_register(LPS22DF_CTRL_REG2, LPS22DF_CTRL_REG2_BOOT);
+        hal.scheduler->delay(50);
         _dev->write_register(LPS22DF_CTRL_REG2, LPS22DF_CTRL_REG2_SWRESET);
         hal.scheduler->delay(10);
         if (_dev->bus_type() == AP_HAL::Device::BUS_TYPE_SPI) {
