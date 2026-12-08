@@ -303,7 +303,7 @@ tasks:
         BUILD_ROOT="{{.BUILD_ROOT}}"
         rm -rf "${BUILD_ROOT}"
         install -d "${BUILD_ROOT}/DEBIAN" "${BUILD_ROOT}/lib/firmware" \
-          "${BUILD_ROOT}/lib/systemd/system" "${BUILD_ROOT}{{.PKG_LIB_DIR}}"
+          "${BUILD_ROOT}/lib/systemd/system" "${BUILD_ROOT}{{.PKG_LIB_DIR}}" "${BUILD_ROOT}/etc/default"
 
         # remoteproc loads the program segments and reads the resource table
         # section, so the debug sections stay behind in the build tree.
@@ -314,15 +314,18 @@ tasks:
         ln -s arducopter-r5f.elf "${BUILD_ROOT}/lib/firmware/j722s-mcu-r5f0_0-fw"
 
         install -m 644 {{.SRC_DIR}}/r5f-spi-release.service {{.SRC_DIR}}/r5f-pwm-clocks.service \
-          {{.SRC_DIR}}/gem-storaged.service "${BUILD_ROOT}/lib/systemd/system/"
+          {{.SRC_DIR}}/gem-storaged.service {{.SRC_DIR}}/gem-mavbridge.service \
+          "${BUILD_ROOT}/lib/systemd/system/"
         install -m 755 {{.SRC_DIR}}/r5f-pwm-clocks.sh "${BUILD_ROOT}{{.PKG_LIB_DIR}}/"
-        install -m 644 {{.SRC_DIR}}/gem_storaged.py "${BUILD_ROOT}{{.PKG_LIB_DIR}}/"
+        install -m 644 {{.SRC_DIR}}/gem_storaged.py {{.SRC_DIR}}/gem_mavbridge.py "${BUILD_ROOT}{{.PKG_LIB_DIR}}/"
+        install -m 644 {{.SRC_DIR}}/gem-mavbridge.default "${BUILD_ROOT}/etc/default/gem-mavbridge"
 
         INSTALLED_SIZE=$(du -sk --exclude=DEBIAN "${BUILD_ROOT}" | cut -f1)
         sed -e "s/@VERSION@/{{.PKG_VERSION}}/" -e "s/@INSTALLED_SIZE@/${INSTALLED_SIZE}/" \
           {{.SRC_DIR}}/debian/control > "${BUILD_ROOT}/DEBIAN/control"
         install -m 755 {{.SRC_DIR}}/debian/preinst {{.SRC_DIR}}/debian/postinst \
           {{.SRC_DIR}}/debian/prerm {{.SRC_DIR}}/debian/postrm "${BUILD_ROOT}/DEBIAN/"
+        install -m 644 {{.SRC_DIR}}/debian/conffiles "${BUILD_ROOT}/DEBIAN/"
 
         # Directories 755 and files 644 or 755 whatever the umask was.
         chmod -R u=rwX,go=rX "${BUILD_ROOT}"
