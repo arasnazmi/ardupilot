@@ -70,6 +70,15 @@
 #define AP_FETTEC_ONEWIRE_ENABLED 0
 #endif
 
+/*
+  Probe the header I2C bus (MCU_I2C0, bus 1, the only external bus) for every
+  I2C compass type, as the Linux hwdef for this board does. A GPS module's
+  compass is found without setting anything.
+*/
+#ifndef AP_COMPASS_PROBING_ENABLED
+#define AP_COMPASS_PROBING_ENABLED 1
+#endif
+
 #define HAL_HAVE_BOARD_VOLTAGE 0
 #define HAL_HAVE_SERVO_VOLTAGE 0
 #define HAL_HAVE_SAFETY_SWITCH 0
