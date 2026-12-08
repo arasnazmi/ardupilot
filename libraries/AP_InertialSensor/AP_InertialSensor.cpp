@@ -38,7 +38,6 @@
 #include "AP_InertialSensor_ExternalAHRS.h"
 #include "AP_InertialSensor_Invensensev3.h"
 #include "AP_InertialSensor_NONE.h"
-#include "AP_InertialSensor_ICM20948_K3.h"
 #include "AP_InertialSensor_SCHA63T.h"
 #include "AP_InertialSensor_ASM330.h"
 #include "AP_InertialSensor_ADIS16607.h"
@@ -1360,29 +1359,12 @@ AP_InertialSensor::detect_backends(void)
       HAL_INS_NONE -- this HAL has no board-type table to switch on, there is
       exactly one board, and inventing one for a single entry would be worse.
 
-      Rotation from the ArduPilot Linux hwdef for this board, which is the
-      strongest available source: it is what a working ArduPilot build probes
-      on this hardware.
-
-      Uses AP_InertialSensor_ICM20948_K3, not the stock Invensensev2 driver.
-      See that class's header for why -- in short, Invensensev2 reads the FIFO
-      in blocks and block reads silently corrupt on this bus (Q-35).
+      Same driver and rotation as the ArduPilot Linux hwdef for this board.
+      The 180-degree roll was confirmed on hardware (raw accel Z reads -1g
+      with the board flat and upright); the YAW_90 part has not been checked
+      by tilting the board.
     */
-    /*
-      ROTATION_ROLL_180_YAW_90, as the ArduPilot Linux hwdef lists.
-
-      Confirmed on hardware 2026-08-02 rather than inherited on trust: with the
-      board flat and upright the ICM-20948 reads raw accel Z = -1g, so the part
-      really is mounted inverted and the 180-degree roll is real. An earlier
-      attempt to remove it was chasing a different bug -- the backend never
-      called _rotate_and_correct_*(), so no rotation of any value was being
-      applied and the constant here was inert.
-
-      The YAW_90 component remains UNVERIFIED: it only affects heading
-      alignment, which cannot be checked until the AK09916 magnetometer has a
-      backend (T16).
-    */
-    ADD_BACKEND(AP_InertialSensor_ICM20948_K3::probe(
+    ADD_BACKEND(AP_InertialSensor_Invensensev2::probe(
                     *this, hal.spi->get_device("icm20948"),
                     ROTATION_ROLL_180_YAW_90));
 #endif
